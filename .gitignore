@@ -1,0 +1,11 @@
+# Dependencies
+node_modules/
+
+# Secrets - never commit real credentials (see .env.example)
+.env
+.env.*
+!.env.example
+
+# Logs / scratch output
+*.log
+output.txt
