@@ -9,7 +9,7 @@ const repairDB = async () => {
         
         const tournaments = await Tournament.find({});
         for (const t of tournaments) {
-            const count = await TournamentRegistration.countDocuments({ tournamentId: t._id });
+            const count = await TournamentRegistration.countDocuments({ tournamentId: t._id, status: 'Confirmed' });
             console.log(`Syncing ${t.name}: Found ${count} registrations. Updating...`);
             t.registeredTeams = count;
             // Use findOneAndUpdate to bypass any schema-level issues

@@ -1,6 +1,7 @@
 const Booking = require('../models/Booking');
 const User = require('../models/User');
 const Venue = require('../models/Venue');
+const { serializeVenue } = require('./venueController');
 const Tournament = require('../models/Tournament');
 
 // @desc    Get dashboard metrics for Partner/Admin
@@ -54,7 +55,7 @@ const getDashboardMetrics = async (req, res) => {
         });
 
         const prevRevenue = prevBookings
-            .filter(b => ['Confirmed', 'Completed'].includes(b.status))
+            .filter(b => ['Confirmed', 'confirmed', 'Completed', 'completed'].includes(b.status))
             .reduce((sum, b) => {
                 const num = parseInt(b.price ? b.price.toString().replace(/[^0-9]/g, '') : '0', 10);
                 return sum + (isNaN(num) ? 0 : num);
@@ -69,8 +70,10 @@ const getDashboardMetrics = async (req, res) => {
         };
 
         const totalCapacity30Days = totalPotentialSlotsPerDay * 30;
-        const currentOccupancyRate = totalCapacity30Days > 0 ? (currentBookings.length / totalCapacity30Days) * 100 : 0;
-        const prevOccupancyRate = totalCapacity30Days > 0 ? (prevBookings.length / totalCapacity30Days) * 100 : 0;
+        // Only bookings that really used a slot count towards occupancy (not expired/cancelled checkouts)
+        const occupied = (list) => list.filter(b => /^(confirmed|completed)$/i.test(b.status || '')).length;
+        const currentOccupancyRate = totalCapacity30Days > 0 ? (occupied(currentBookings) / totalCapacity30Days) * 100 : 0;
+        const prevOccupancyRate = totalCapacity30Days > 0 ? (occupied(prevBookings) / totalCapacity30Days) * 100 : 0;
 
         const trends = {
             revenue: calcTrend(currentRevenue, prevRevenue),
@@ -241,7 +244,7 @@ const getPlatformStats = async (req, res) => {
             User.countDocuments({ role: { $ne: 'partner' } }),
             Venue.countDocuments({ status: { $regex: /^active$/i } }),
             Tournament.countDocuments({ status: { $in: ['Upcoming', 'Ongoing'] } }),
-            Venue.findOne({ status: { $regex: /^active$/i } }).sort({ rating: -1 }),
+            Venue.findOne({ status: { $regex: /^active$/i } }).select('-images').sort({ rating: -1 }),
             User.find({ user_profile: { $ne: null } }).sort({ createdAt: -1 }).limit(10).select('user_profile')
         ]);
 
@@ -272,7 +275,7 @@ const getPlatformStats = async (req, res) => {
                 users: totalUsers,
                 venues: totalVenues,
                 tournaments: totalTournaments,
-                featuredVenue: topVenue,
+                featuredVenue: topVenue ? serializeVenue(req, topVenue) : null,
                 recentAvatars: recentUsers.map(u => u.user_profile),
                 featuredVenueAvatars: featuredAvatars,
                 featuredVenueBookingCount: featuredCount

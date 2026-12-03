@@ -1,5 +1,7 @@
 const User = require('../models/User');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
+const { exposeImage, sendStoredImage } = require('../utils/media');
 const { 
   sendBanEmail, 
   sendUnbanEmail, 
@@ -12,11 +14,16 @@ const {
 // @access  Private/Admin
 const getUsers = async (req, res) => {
   try {
-    const users = await User.find({}).sort({ createdAt: -1 }).lean();
+    const users = await User.find({}).select('-password -pushToken').sort({ createdAt: -1 }).lean();
     res.status(200).json({
       success: true,
       count: users.length,
-      data: users
+      // Avatars are served by URL instead of inlining base64 for every user
+      data: users.map(u => ({
+        ...u,
+        user_profile: exposeImage(req, u.user_profile, `users/${u._id}/avatar`, u.updatedAt),
+        brandLogo: exposeImage(req, u.brandLogo, `users/${u._id}/brand-logo`, u.updatedAt)
+      }))
     });
   } catch (error) {
     res.status(500).json({
@@ -79,13 +86,13 @@ const approvePartner = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Partner already approved' });
         }
 
-        // Generate Custom Random Password
-        // Logic: turfNamePrefix + first_name + phoneLast4 + RandomChar
-        const turfPart = user.first_name.split('|')[0].trim().substring(0, 3).toUpperCase() || 'ARENA';
-        const namePart = (user.first_name.split('|')[1] || user.last_name).trim().substring(0, 3).toLowerCase();
-        const phonePart = user.mobileNumber.toString().slice(-4);
-        const randomChar = Math.random().toString(36).substring(2, 4);
-        const generatedPassword = `${turfPart}_${namePart}${phonePart}${randomChar}`;
+        // Generate a cryptographically random temporary password.
+        // (Previously derived from turf name + owner name + phone digits, which was guessable.)
+        // Keep a readable turf prefix, but all security comes from the 12 random characters.
+        const turfPart = (user.first_name.split('|')[0] || '').trim().replace(/[^a-z0-9]/gi, '').substring(0, 3).toUpperCase() || 'TFX';
+        const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+        const randomPart = Array.from({ length: 12 }, () => alphabet[crypto.randomInt(alphabet.length)]).join('');
+        const generatedPassword = `${turfPart}-${randomPart}`;
 
         // Hash and Save
         const salt = await bcrypt.genSalt(10);
@@ -180,8 +187,23 @@ const addUserXP = async (userId, amount, eventType = '') => {
     }
 };
 
+// @desc    Serve a user's avatar image (public, like any profile picture)
+// @route   GET /api/users/:id/avatar
+// @access  Public
+const getUserAvatar = async (req, res) => {
+  try {
+    const field = req.path.endsWith('/brand-logo') ? 'brandLogo' : 'user_profile';
+    const user = await User.findById(req.params.id).select(field).lean();
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    return sendStoredImage(req, res, user[field]);
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
 module.exports = {
   getUsers,
+  getUserAvatar,
   toggleUserBan,
   approvePartner,
   rejectPartner,

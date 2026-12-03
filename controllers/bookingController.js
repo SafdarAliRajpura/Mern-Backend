@@ -4,36 +4,57 @@ const { sendBookingConfirmation, sendBookingCancellation } = require('../utils/s
 const { createNotification } = require('./notificationController');
 const { addXP } = require('./leaderboardController');
 const Venue = require('../models/Venue');
+const { activeHoldFilter, slotConflictQuery, parseTimeSlot } = require('../utils/bookingRules');
+
+const BOOKING_STATUSES = ['Pending', 'Confirmed', 'Completed', 'Cancelled', 'Rejected', 'Expired', 'Refund Pending', 'Refunded'];
+// Partners manage their own venue's bookings but can never mark an unpaid online booking as paid
+const PARTNER_STATUSES = ['Confirmed', 'Completed', 'Cancelled', 'Rejected'];
+const STATUS_COLORS = {
+    Pending: 'bg-yellow-500', Confirmed: 'bg-emerald-500', Completed: 'bg-blue-500',
+    Cancelled: 'bg-red-500', Rejected: 'bg-red-500', Expired: 'bg-slate-500',
+    'Refund Pending': 'bg-orange-500', Refunded: 'bg-slate-500'
+};
 
 // @route   POST /api/bookings
-// @desc    Create a new booking
-// @access  Public (for now)
+// @desc    Record an offline/walk-in booking. Athletes book online through /api/payments/order.
+// @access  Partner (own venues) / Admin
 exports.createBooking = async (req, res) => {
     try {
-        // Link booking to the authenticated user if available
-        if (req.user) {
-            req.body.userId = req.user.id;
-            req.body.user = `${req.user.first_name || 'Champion'} ${req.user.last_name || ''}`.trim();
+        const { turfName, sport, date, timeSlot, price, user } = req.body;
+        if (!turfName || !sport || !date || !timeSlot || price === undefined) {
+            return res.status(400).json({ success: false, message: 'turfName, sport, date, timeSlot and price are required' });
         }
-        // Check for double bookings (Prevent overlapping slots)
-        const { turfName, date, timeSlot } = req.body;
-        if (turfName && date && timeSlot) {
-            const conflict = await Booking.findOne({
-                turfName,
-                date,
-                timeSlot,
-                status: { $in: ['Confirmed', 'Pending'] } // Do not block if Cancelled/Rejected
-            });
 
-            if (conflict) {
-                return res.status(400).json({ 
-                    success: false, 
-                    message: `Slot unavailable! ${turfName} is already booked on ${date} at ${timeSlot}.` 
-                });
+        if (req.user.role === 'partner') {
+            const owned = await Venue.exists({ name: turfName, owner: req.user.id });
+            if (!owned) {
+                return res.status(403).json({ success: false, message: 'You can only add bookings to your own venues' });
             }
         }
 
-        const booking = await Booking.create(req.body);
+        // Check for double bookings (same venue, date, start time and court)
+        const t = parseTimeSlot(timeSlot);
+        const conflict = await Booking.findOne(t
+            ? slotConflictQuery({ turfName, date, time: t.time, courtName: t.courtName })
+            : { turfName, date, timeSlot, ...activeHoldFilter() });
+
+        if (conflict) {
+            return res.status(400).json({
+                success: false,
+                message: `Slot unavailable! ${turfName} is already booked on ${date} at ${timeSlot}.`
+            });
+        }
+
+        const booking = await Booking.create({
+            turfName,
+            sport,
+            date,
+            timeSlot,
+            price: String(price),
+            user: user || 'Walk-in Guest',
+            status: 'Confirmed',
+            color: STATUS_COLORS.Confirmed
+        });
         
         // Send email confirmation
         try {
@@ -96,14 +117,21 @@ exports.createBooking = async (req, res) => {
 exports.getPublicBookings = async (req, res) => {
     try {
         const { turfName, date } = req.query;
-        let query = { status: { $in: ['Confirmed', 'Pending'] } };
-        
+        // Only bookings that actually occupy a slot: confirmed ones and fresh unpaid holds
+        const query = activeHoldFilter();
+
         if (turfName) query.turfName = turfName;
         if (date) query.date = date;
 
         // Return only the fields needed to block UI (hide user details)
-        const bookings = await Booking.find(query).select('turfName sport date timeSlot status');
-        res.status(200).json({ success: true, data: bookings });
+        const bookings = await Booking.find(query).select('turfName sport date timeSlot status userId orderId paymentId').lean();
+        const me = req.user ? String(req.user._id) : null;
+        // Flag the requester's own unpaid hold so they can retry checkout; never expose who booked
+        const data = bookings.map(({ userId, orderId, paymentId, ...b }) => ({
+            ...b,
+            mine: Boolean(me && String(userId) === me && orderId && !paymentId && /^pending$/i.test(b.status))
+        }));
+        res.status(200).json({ success: true, data });
     } catch (error) {
         console.error("Get Public Bookings Error:", error);
         res.status(500).json({ success: false, message: 'Server Error' });
@@ -144,17 +172,33 @@ exports.getAllBookings = async (req, res) => {
 exports.updateBookingStatus = async (req, res) => {
     try {
         const { status } = req.body;
-        // set color based on status for UI ease
-        let color = 'bg-yellow-500'; // Pending default
-        if (status === 'Confirmed') color = 'bg-emerald-500';
-        if (status === 'Completed') color = 'bg-blue-500';
-        if (status === 'Cancelled' || status === 'Rejected') color = 'bg-red-500';
+        if (!BOOKING_STATUSES.includes(status)) {
+            return res.status(400).json({ success: false, message: `Status must be one of ${BOOKING_STATUSES.join(', ')}` });
+        }
 
-        const booking = await Booking.findByIdAndUpdate(
-            req.params.id, 
-            { status, color }, 
-            { returnDocument: 'after' }
-        ).populate('userId', 'email first_name');
+        const existing = await Booking.findById(req.params.id);
+        if (!existing) {
+            return res.status(404).json({ success: false, message: 'Booking not found' });
+        }
+
+        if (req.user.role === 'partner') {
+            const owned = await Venue.exists({ name: existing.turfName, owner: req.user.id });
+            if (!owned) {
+                return res.status(403).json({ success: false, message: 'You can only manage bookings for your own venues' });
+            }
+            if (!PARTNER_STATUSES.includes(status)) {
+                return res.status(400).json({ success: false, message: `Partners can set: ${PARTNER_STATUSES.join(', ')}` });
+            }
+            // An online booking is only "Confirmed" once Razorpay has verified the payment
+            if (status === 'Confirmed' && existing.orderId && !existing.paymentId) {
+                return res.status(400).json({ success: false, message: 'This booking has not been paid yet and cannot be confirmed.' });
+            }
+        }
+
+        existing.status = status;
+        existing.color = STATUS_COLORS[status] || existing.color;
+        await existing.save();
+        const booking = await existing.populate('userId', 'email first_name');
 
         if (booking && status === 'Cancelled' && booking.userId?.email) {
             try {
@@ -171,7 +215,7 @@ exports.updateBookingStatus = async (req, res) => {
         }
 
         // Notify user of status change
-        if (booking.userId) {
+        if (booking.userId && booking.userId._id) {
             await createNotification({
                 recipient: booking.userId._id,
                 type: 'BOOKING',
