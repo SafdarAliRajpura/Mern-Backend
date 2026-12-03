@@ -9,25 +9,30 @@ const {
     deleteTournament,
     registerTournament,
     getTournamentRegistrations,
-    getMyRegistrations
+    getMyRegistrations,
+    verifyTournamentPayment,
+    getTournamentImage
 } = require('../controllers/tournamentController');
 
 const { protect, authorize } = require('../middleware/authMiddleware');
+const { validateIdParam } = require('../utils/validation');
 
 router.get('/', getTournaments);
 router.get('/my-tournaments', protect, authorize('partner', 'admin'), getMyTournaments);
 router.get('/my-registrations', protect, getMyRegistrations);
-router.get('/:id', getTournamentById);
+router.post('/registrations/verify', protect, verifyTournamentPayment);
+router.get('/:id', validateIdParam(), getTournamentById);
+router.get('/:id/image', validateIdParam(), getTournamentImage);
 
 // Public/Athlete registration
-router.post('/:id/register', protect, registerTournament);
+router.post('/:id/register', validateIdParam(), protect, registerTournament);
 
 // Protected routes for partners and admin
-router.get('/:id/registrations', protect, authorize('partner', 'admin'), getTournamentRegistrations);
+router.get('/:id/registrations', validateIdParam(), protect, authorize('partner', 'admin'), getTournamentRegistrations);
 
 // Protected routes for partners and admin
 router.post('/', protect, authorize('partner', 'admin'), createTournament);
-router.patch('/:id', protect, authorize('partner', 'admin'), updateTournament);
-router.delete('/:id', protect, authorize('partner', 'admin'), deleteTournament);
+router.patch('/:id', validateIdParam(), protect, authorize('partner', 'admin'), updateTournament);
+router.delete('/:id', validateIdParam(), protect, authorize('partner', 'admin'), deleteTournament);
 
 module.exports = router;

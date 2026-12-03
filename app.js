@@ -4,16 +4,30 @@ const cors = require('cors');
 const connectDB = require('./config/db');
 const mongoose = require('mongoose');
 const bodyParser = require('body-parser');
+const path = require('path');
+const { startHoldExpiryJob } = require('./services/holdExpiry');
 
 // Load env vars
 dotenv.config();
+
+// Refuse to start with a missing/guessable signing key: tokens would be forgeable
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 16) {
+  console.error('[CONFIG] JWT_SECRET must be set in .env (at least 16 characters). Refusing to start.');
+  process.exit(1);
+}
 
 // Connect to database
 connectDB().then(() => {
   const app = express();
 
+  // Behind Render/Railway/Vercel proxies: use X-Forwarded-* for req.ip and req.protocol
+  app.set('trust proxy', 1);
+
   // Middleware
   app.use(cors());
+
+  // Static assets (default venue image, etc.)
+  app.use('/uploads', express.static(path.join(__dirname, 'uploads'), { maxAge: '7d' }));
   app.use(bodyParser.json({ limit: '50mb' }));
   app.use(bodyParser.urlencoded({ limit: '50mb', extended: true }));
 
@@ -67,6 +81,9 @@ connectDB().then(() => {
   app.use('/api/tactics', tacticRoutes);
   app.use('/api/scorecards', scorecardRoutes);
   app.use('/api/drafts', draftRoutes);
+
+  // Release slots held by abandoned (unpaid) checkouts
+  startHoldExpiryJob();
 
   const PORT = process.env.PORT || 5000;
   app.listen(PORT,'0.0.0.0', () => console.log(`Server running on port ${PORT}`));

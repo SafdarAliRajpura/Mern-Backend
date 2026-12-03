@@ -5,6 +5,8 @@ const Venue = require('../models/Venue');
 const User = require('../models/User');
 const { createNotification } = require('./notificationController');
 const { sendBookingConfirmation } = require('../utils/sendEmail');
+const { quoteSlot, slotConflictQuery, PENDING_HOLD_MINUTES } = require('../utils/bookingRules');
+const { isValidId } = require('../utils/validation');
 
 // Initialize Razorpay lazily to ensure env vars are loaded
 const getRazorpay = () => {
@@ -17,186 +19,226 @@ const getRazorpay = () => {
     });
 };
 
-console.log(`[RAZORPAY] Engine ready. Key ID (from env): ${process.env.RAZORPAY_KEY_ID ? process.env.RAZORPAY_KEY_ID.substring(0, 8) + '...' : 'MISSING'}`);
+// Constant-time comparison of the Razorpay HMAC signature
+const isValidSignature = (orderId, paymentId, signature) => {
+    if (!orderId || !paymentId || !signature) return false;
+    const expected = crypto
+        .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+        .update(`${orderId}|${paymentId}`)
+        .digest('hex');
+    const a = Buffer.from(expected);
+    const b = Buffer.from(String(signature));
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+// Translate the legacy payload ({ bookingData: { turfName, date: "20 Dec 2026", timeSlot: "08:00 PM (Court A (...) - ₹x/hr) - 1h" } })
+// used by older web builds and the mobile app into the canonical request shape.
+const normalizeLegacyRequest = (bookingData = {}) => {
+    const out = { turfName: bookingData.turfName, sport: bookingData.sport };
+    const d = /^(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})$/.exec(String(bookingData.date || '').trim());
+    if (d && MONTHS[d[2].toLowerCase()]) {
+        out.date = `${d[3]}-${String(MONTHS[d[2].toLowerCase()]).padStart(2, '0')}-${d[1].padStart(2, '0')}`;
+    }
+    const t = /^(\d{1,2}:\d{2}\s*[AP]M)\s*\((.+?) \(/i.exec(String(bookingData.timeSlot || ''));
+    if (t) {
+        out.time = t[1].toUpperCase();
+        out.courtName = t[2];
+    }
+    return out;
+};
 
 // @route   POST /api/payments/order
-// @desc    Create a Razorpay Order
+// @desc    Price a slot on the server, hold it, and create a Razorpay order.
+//          Body: { venueId, courtName, sport, date: 'YYYY-MM-DD', time: '08:00 PM' }
+//          (legacy { bookingData: {...} } is still accepted; any client-sent amount is ignored)
 // @access  Private
 exports.createOrder = async (req, res) => {
     try {
-        const { amount, bookingData } = req.body;
+        let { venueId, courtName, sport, date, time } = req.body;
 
-        console.log(`[ORDER ENGINE] Incoming Request | Amount: ₹${amount}`);
-        
-        if (!amount || isNaN(amount)) {
-            console.error('[ORDER ERROR] Invalid or missing amount:', amount);
-            return res.status(400).json({ success: false, message: 'Valid amount is required' });
+        if (!venueId && req.body.bookingData) {
+            const legacy = normalizeLegacyRequest(req.body.bookingData);
+            ({ courtName, sport, date, time } = legacy);
+            const legacyVenue = legacy.turfName ? await Venue.findOne({ name: legacy.turfName }).select('_id') : null;
+            venueId = legacyVenue && legacyVenue._id;
         }
 
-        if (!bookingData || !bookingData.turfName || !bookingData.date || !bookingData.timeSlot) {
-            console.error('[ORDER ERROR] Incomplete booking data:', bookingData);
+        if (!venueId || !isValidId(venueId)) {
             return res.status(400).json({ success: false, message: 'Complete booking data is required' });
         }
 
-        const { turfName, date, timeSlot } = bookingData;
-        console.log(`[ORDER ENGINE] Checking availability for ${turfName} on ${date} @ ${timeSlot}`);
+        const venue = await Venue.findById(venueId).select('-images');
+        const quote = quoteSlot({ venue, courtName, sport, date, time });
+        if (quote.error) {
+            return res.status(quote.status || 400).json({ success: false, message: quote.error });
+        }
 
-        // --- Tactical Concurrency Guard ---
-        const conflict = await Booking.findOne({
-            turfName,
-            date,
-            timeSlot,
-            status: { $in: ['Confirmed', 'Pending'] }
-        });
+        const slotKey = { turfName: quote.turfName, date: quote.date, time: quote.time, courtName: quote.court.name };
 
+        // Let a user retry their own abandoned checkout for the same slot
+        await Booking.updateMany(
+            { ...slotConflictQuery(slotKey), userId: req.user._id, status: 'Pending', orderId: { $exists: true }, paymentId: { $exists: false } },
+            { $set: { status: 'Expired', color: 'bg-slate-500' } }
+        );
+
+        const conflict = await Booking.findOne(slotConflictQuery(slotKey));
         if (conflict) {
-            console.warn(`[ORDER CONFLICT] Slot already engaged: ${turfName} | ${date} | ${timeSlot}`);
-            return res.status(400).json({ 
-                success: false, 
-                message: `Tactical Conflict! This slot was secured by another athlete. Please choose another time.` 
+            return res.status(409).json({
+                success: false,
+                message: 'This slot was just booked by another athlete. Please choose another time.'
             });
         }
-        // ----------------------------------
 
-        const orderOptions = {
-            amount: Math.round(amount * 100),
-            currency: "INR",
-            receipt: `receipt_${Date.now()}`
-        };
-
-        console.log(`[RAZORPAY] Creating order with Key ID: ${process.env.RAZORPAY_KEY_ID} | Options:`, orderOptions);
-        
         let order;
         try {
-            const rzp = getRazorpay();
-            order = await rzp.orders.create(orderOptions);
-            console.log(`[RAZORPAY] Order created successfully: ${order.id}`);
+            order = await getRazorpay().orders.create({
+                amount: Math.round(quote.amount * 100),
+                currency: 'INR',
+                receipt: `receipt_${Date.now()}`,
+                notes: { venueId: String(venue._id), userId: String(req.user._id) }
+            });
         } catch (rzpErr) {
-            console.error("[RAZORPAY CRITICAL ERROR]:", rzpErr);
-            return res.status(500).json({ 
-                success: false, 
-                message: 'Razorpay Gateway Failure', 
-                error: rzpErr.description || rzpErr.message 
+            console.error('[RAZORPAY CRITICAL ERROR]:', rzpErr);
+            return res.status(502).json({
+                success: false,
+                message: 'Payment gateway is unavailable. Please try again.',
+                error: rzpErr.description || rzpErr.message
             });
         }
 
-        // Pre-calculate commission for our ledger
-        const commissionRate = process.env.COMMISSION_RATE || 10;
-        const adminCommission = (amount * commissionRate) / 100;
-        const partnerShare = amount - adminCommission;
+        const commissionRate = Number(process.env.COMMISSION_RATE) || 10;
+        const adminCommission = Math.round(quote.amount * commissionRate) / 100;
+        const partnerShare = quote.amount - adminCommission;
 
-        console.log(`[LEDGER] Creating pending booking for Order: ${order.id}`);
-        
-        // Create a Pending booking in our database linked to this order
+        // Pending hold, released automatically after PENDING_HOLD_MINUTES if unpaid
         const newBooking = await Booking.create({
-            ...bookingData,
             userId: req.user._id,
-            user: `${req.user.first_name} ${req.user.last_name}`,
+            user: `${req.user.first_name} ${req.user.last_name}`.trim(),
+            turfName: quote.turfName,
+            sport: quote.sport,
+            date: quote.date,
+            timeSlot: quote.timeSlot,
+            price: String(quote.amount),
             status: 'Pending',
             orderId: order.id,
             adminCommission,
-            partnerShare,
-            price: amount.toString()
+            partnerShare
         });
 
         res.status(200).json({
             success: true,
             order,
-            bookingId: newBooking._id
+            bookingId: newBooking._id,
+            amount: quote.amount,
+            pricing: { isWeekend: quote.isWeekend, isPeak: quote.isPeak },
+            holdMinutes: PENDING_HOLD_MINUTES,
+            booking: {
+                turfName: newBooking.turfName,
+                sport: newBooking.sport,
+                date: newBooking.date,
+                timeSlot: newBooking.timeSlot,
+                price: newBooking.price
+            }
         });
     } catch (error) {
-        console.error("[CRITICAL BACKEND ERROR]:", error);
-        res.status(500).json({ 
-            success: false, 
-            message: 'Internal Financial Engine Failure',
-            error: error.message
-        });
+        console.error('[CRITICAL BACKEND ERROR]:', error);
+        res.status(500).json({ success: false, message: 'Could not start the payment. Please try again.' });
     }
 };
 
 // @route   POST /api/payments/verify
-// @desc    Verify Razorpay Signature and confirm booking
+// @desc    Verify Razorpay signature and confirm the booking that belongs to that order
 // @access  Private
 exports.verifyPayment = async (req, res) => {
     try {
-        const { 
-            razorpay_order_id, 
-            razorpay_payment_id, 
-            razorpay_signature,
-            bookingId
-        } = req.body;
+        const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
 
-        // Verify Signature
-        const body = razorpay_order_id + "|" + razorpay_payment_id;
-        const expectedSignature = crypto
-            .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
-            .update(body.toString())
-            .digest("hex");
-
-        const isAuthentic = expectedSignature === razorpay_signature;
-
-        if (isAuthentic) {
-            // Update booking status to Confirmed
-            const booking = await Booking.findByIdAndUpdate(bookingId, {
-                status: 'Confirmed',
-                paymentId: razorpay_payment_id,
-                color: 'bg-emerald-500'
-            }, { returnDocument: 'after' });
-
-            // Trigger Real-time System Notifications
-            if (booking) {
-                // 1. Notify the Athlete (in-app)
-                await createNotification({
-                    recipient: booking.userId,
-                    type: 'BOOKING',
-                    message: `Payment Verified! Your slot at ${booking.turfName} is confirmed. View your credentials in 'My Bookings'.`,
-                    link: '/bookings'
-                });
-
-                // 2. Send Booking Confirmation Email to the User
-                try {
-                    const user = await User.findById(booking.userId).select('email first_name last_name');
-                    if (user && user.email) {
-                        sendBookingConfirmation({
-                            email: user.email,
-                            name: user.first_name || booking.user || 'Athlete',
-                            venueName: booking.turfName,
-                            date: booking.date,
-                            timeSlot: booking.timeSlot
-                        });
-                        console.log(`[EMAIL] Booking confirmation sent to ${user.email}`);
-                    }
-                } catch (emailErr) {
-                    console.error('[EMAIL] Failed to send booking confirmation:', emailErr.message);
-                }
-
-                // 3. Notify the Venue Partner (in-app)
-                try {
-                    const venue = await Venue.findOne({ name: booking.turfName });
-                    if (venue && venue.owner) {
-                        await createNotification({
-                            recipient: venue.owner,
-                            sender: booking.userId,
-                            type: 'BOOKING',
-                            message: `Payment Received: ${booking.user} confirmed a slot at ${venue.name}. Check your ledger.`,
-                            link: '/partner/bookings'
-                        });
-                    }
-                } catch (pNotifErr) {
-                    console.error('Partner Notification Failure in Payment Sync:', pNotifErr);
-                }
-            }
-
-            res.status(200).json({
-                success: true,
-                message: 'Payment verified successfully. Tactical deployment confirmed.'
-            });
-        } else {
-            res.status(400).json({ success: false, message: 'Signature verification failed. Potential breach detected.' });
+        if (!isValidSignature(razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
+            return res.status(400).json({ success: false, message: 'Signature verification failed.' });
         }
+
+        // The booking is looked up by the signed order id, never by a client-supplied booking id
+        const booking = await Booking.findOne({ orderId: razorpay_order_id });
+        if (!booking) {
+            return res.status(404).json({ success: false, message: 'No booking found for this payment.' });
+        }
+        if (String(booking.userId) !== String(req.user._id)) {
+            return res.status(403).json({ success: false, message: 'This payment belongs to another account.' });
+        }
+
+        // Idempotent: verifying the same payment twice is fine
+        if (booking.status === 'Confirmed' && booking.paymentId === razorpay_payment_id) {
+            return res.status(200).json({ success: true, message: 'Payment already verified.', data: booking });
+        }
+
+        // If the hold expired before payment completed, only confirm if nobody else took the slot meanwhile
+        const t = /^(\d{1,2}:\d{2}\s*[AP]M)\s*\((.+?) \(/i.exec(booking.timeSlot);
+        if (t) {
+            const clash = await Booking.findOne({
+                ...slotConflictQuery({ turfName: booking.turfName, date: booking.date, time: t[1], courtName: t[2] }),
+                _id: { $ne: booking._id },
+                status: { $in: ['Confirmed', 'Completed', 'confirmed', 'completed'] }
+            });
+            if (clash) {
+                booking.status = 'Refund Pending';
+                booking.paymentId = razorpay_payment_id;
+                booking.color = 'bg-orange-500';
+                await booking.save();
+                return res.status(409).json({
+                    success: false,
+                    message: 'Your payment went through, but the slot was taken after your hold expired. Our team will refund you shortly.'
+                });
+            }
+        }
+
+        booking.status = 'Confirmed';
+        booking.paymentId = razorpay_payment_id;
+        booking.color = 'bg-emerald-500';
+        await booking.save();
+
+        await createNotification({
+            recipient: booking.userId,
+            type: 'BOOKING',
+            message: `Payment Verified! Your slot at ${booking.turfName} is confirmed. View your credentials in 'My Bookings'.`,
+            link: '/bookings'
+        });
+
+        try {
+            const user = await User.findById(booking.userId).select('email first_name last_name');
+            if (user && user.email) {
+                sendBookingConfirmation({
+                    email: user.email,
+                    name: user.first_name || booking.user || 'Athlete',
+                    venueName: booking.turfName,
+                    date: booking.date,
+                    timeSlot: booking.timeSlot
+                });
+            }
+        } catch (emailErr) {
+            console.error('[EMAIL] Failed to send booking confirmation:', emailErr.message);
+        }
+
+        try {
+            const venue = await Venue.findOne({ name: booking.turfName }).select('owner name');
+            if (venue && venue.owner) {
+                await createNotification({
+                    recipient: venue.owner,
+                    sender: booking.userId,
+                    type: 'BOOKING',
+                    message: `Payment Received: ${booking.user} confirmed a slot at ${venue.name}. Check your ledger.`,
+                    link: '/partner/bookings'
+                });
+            }
+        } catch (pNotifErr) {
+            console.error('Partner Notification Failure in Payment Sync:', pNotifErr);
+        }
+
+        res.status(200).json({ success: true, message: 'Payment verified successfully.', data: booking });
     } catch (error) {
-        console.error("Verify Payment Error:", error);
-        res.status(500).json({ success: false, message: 'Server error during financial verification' });
+        console.error('Verify Payment Error:', error);
+        res.status(500).json({ success: false, message: 'Server error during payment verification' });
     }
 };
 
@@ -239,7 +281,7 @@ exports.renderCheckout = async (req, res) => {
                     <div id="loading-zone">
                         <div class="loader" style="margin: 0 auto;"></div>
                         <h2>SECURING MATCH GATEWAY...</h2>
-                        <p>Preparing tactical checkout for ${booking.turfName}</p>
+                        <p>Preparing tactical checkout for ${String(booking.turfName).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))}</p>
                     </div>
 
                     <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
@@ -258,14 +300,14 @@ exports.renderCheckout = async (req, res) => {
                                 "key": "${String(process.env.RAZORPAY_KEY_ID).trim()}",
                                 "amount": "${amountPaise}",
                                 "currency": "INR",
-                                "order_id": "${orderId}",
+                                "order_id": ${JSON.stringify(orderId)},
                                 "name": "Arena Pro",
                                 "description": ${JSON.stringify("Booking: " + booking.turfName)},
                                 "callback_url": "${baseUrl}/api/payments/callback?bookingId=${booking._id}",
                                 "redirect": true,
                                 "prefill": {
                                     "name": ${JSON.stringify(booking.user)},
-                                    "email": "${booking.userId?.email || 'athlete@arena.pro'}",
+                                    "email": ${JSON.stringify(booking.userId?.email || '')},
                                     "contact": "9999999999"
                                 },
                                 "theme": { "color": "#00FF00" },

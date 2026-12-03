@@ -13,7 +13,7 @@ const protect = async (req, res, next) => {
       token = req.headers.authorization.split(' ')[1];
 
       // Verify token
-      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'supersecret_jwt_key');
+      const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
       // Get user from the token, excluding password
       req.user = await User.findById(decoded.id).select('-password');
@@ -26,7 +26,6 @@ const protect = async (req, res, next) => {
     } catch (error) {
       if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {
         console.error(`JWT Auth Failure [${error.name}]:`, error.message);
-        console.log('Invalid Token Received:', token);
         return res.status(401).json({ success: false, message: 'Session expired or invalid. Please login again.' });
       } else {
         console.error(`[AUTH SCOUTER] Critical Database Failure:`, error);
@@ -57,4 +56,19 @@ const authorize = (...roles) => {
   };
 };
 
-module.exports = { protect, authorize };
+// Attach req.user when a valid token is present, but never block the request.
+// Used by public endpoints that return extra data to admins/owners.
+const optionalAuth = async (req, res, next) => {
+  const header = req.headers.authorization;
+  if (header && header.startsWith('Bearer ')) {
+    try {
+      const decoded = jwt.verify(header.split(' ')[1], process.env.JWT_SECRET);
+      req.user = await User.findById(decoded.id).select('-password');
+    } catch (err) {
+      req.user = undefined;
+    }
+  }
+  next();
+};
+
+module.exports = { protect, authorize, optionalAuth };

@@ -9,7 +9,7 @@ const TournamentRegistration = require('../models/TournamentRegistration');
 
 // Generate JWT token
 const generateToken = (id) => {
-    return jwt.sign({ id }, process.env.JWT_SECRET || 'supersecret_jwt_key', {
+    return jwt.sign({ id }, process.env.JWT_SECRET, {
         expiresIn: '30d',
     });
 };
@@ -18,7 +18,11 @@ const generateToken = (id) => {
 // @route   POST /api/auth/register
 // @access  Public
 const registerUser = async (req, res) => {
-    const { name, email, phone, password, user_profile, role } = req.body;
+    const { name, email, phone, password, user_profile } = req.body;
+
+    // Self-registration may only create athletes or partner applications.
+    // Admin accounts are never created through this public endpoint.
+    const role = req.body.role === 'partner' ? 'partner' : 'user';
 
     // React Native expects first_name, last_name, mobileNumber, password, user_profile
     // We parse 'name' to first_name and last_name
@@ -61,8 +65,8 @@ const registerUser = async (req, res) => {
             mobileNumber: phone,
             password: hashedPassword || null, // Password is optional for pending partners
             user_profile: user_profile || null,
-            role: role || 'user',
-            isApproved: role === 'partner' ? false : true // Partners must be approved
+            role,
+            isApproved: role !== 'partner' // Partners must be approved
         });
 
         if (user) {
