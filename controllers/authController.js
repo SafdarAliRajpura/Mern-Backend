@@ -6,6 +6,7 @@ const { notifyAdmins } = require('./notificationController');
 const Booking = require('../models/Booking');
 const Discussion = require('../models/Discussion');
 const TournamentRegistration = require('../models/TournamentRegistration');
+const { tierFor } = require('../utils/tiers');
 
 // Generate JWT token
 const generateToken = (id) => {
@@ -179,53 +180,34 @@ const loginUser = async (req, res) => {
     }
 };
 
+// Profile data the client renders: the stored user plus live stats, global rank and the tier for their XP.
+// Used by GET /me and PUT /profile so both always agree.
+const playerProfile = async (userDoc) => {
+    const id = userDoc._id;
+    const [totalBookings, discussionsCreated, tournamentEntries] = await Promise.all([
+        Booking.countDocuments({ userId: id, status: { $ne: 'Cancelled' } }),
+        Discussion.countDocuments({ author: id }),
+        TournamentRegistration.countDocuments({ userId: id })
+    ]);
+    // Persisted XP is the truth: it includes check-ins, likes received and other rewards
+    const xp = userDoc.xp || 0;
+    const rank = await User.countDocuments({ role: 'user', xp: { $gt: xp } }) + 1;
+    const base = userDoc.toJSON ? userDoc.toJSON() : { ...userDoc };
+    return {
+        ...base,
+        rank,
+        xp,
+        skillLevel: tierFor(xp),
+        stats: { ...(base.stats || {}), totalBookings, discussionsCreated, tournamentEntries }
+    };
+};
+
 // @desc    Get current user profile with dynamic rank
 // @route   GET /api/auth/me
 // @access  Private
 const getMe = async (req, res) => {
     try {
-        // Calculate dynamic stats for dashboard accuracy
-        const [totalBookings, discussionsCreated, tournamentEntries] = await Promise.all([
-            Booking.countDocuments({ userId: req.user.id, status: { $ne: 'Cancelled' } }),
-            Discussion.countDocuments({ author: req.user.id }),
-            TournamentRegistration.countDocuments({ userId: req.user.id })
-        ]);
-
-        // Trust the PERSISTED XP in the database (it includes check-ins and special rewards)
-        const realXp = req.user.xp || 0;
-        
-        // Ensure skill level is synced with current real XP
-        let calculatedLevel = 'Rookie';
-        if (realXp >= 5000) calculatedLevel = 'Legend';
-        else if (realXp >= 2500) calculatedLevel = 'Elite';
-        else if (realXp >= 1000) calculatedLevel = 'Pro';
-        else if (realXp >= 500) calculatedLevel = 'Semi-Pro';
-        else if (realXp >= 100) calculatedLevel = 'Amateur';
-
-        // Calculate global rank based on REAL XP
-        const rank = await User.countDocuments({ 
-            role: 'user', 
-            xp: { $gt: realXp } 
-        }) + 1;
-
-        // Spread the user doc and append the verified rank and dynamic stats
-        const userData = {
-            ...req.user._doc,
-            rank,
-            xp: realXp,
-            skillLevel: calculatedLevel,
-            stats: {
-                ...req.user.stats,
-                totalBookings,
-                discussionsCreated,
-                tournamentEntries
-            }
-        };
-
-        res.status(200).json({
-            success: true,
-            data: userData
-        });
+        res.status(200).json({ success: true, data: await playerProfile(req.user) });
     } catch (error) {
         console.error('GetMe Rank Calculation Error:', error);
         res.status(200).json({
@@ -320,47 +302,12 @@ const updateProfile = async (req, res) => {
         
         await user.save();
         
-        // Pre-calculate dynamic values
-        const b = await Booking.countDocuments({ userId: user.id, status: { $ne: 'Cancelled' } });
-        const d = await Discussion.countDocuments({ author: user.id });
-        const t = await TournamentRegistration.countDocuments({ userId: user.id });
-        const calculatedXp = (b * 100) + (d * 50) + (t * 200);
-        
-        let calculatedLevel = 'Rookie';
-        if (calculatedXp >= 5000) calculatedLevel = 'Legend';
-        else if (calculatedXp >= 2500) calculatedLevel = 'Elite';
-        else if (calculatedXp >= 1000) calculatedLevel = 'Pro';
-        else if (calculatedXp >= 500) calculatedLevel = 'Semi-Pro';
-        else if (calculatedXp >= 100) calculatedLevel = 'Amateur';
-
+        // Same shape as GET /me, with real XP and tier, plus a fresh token
+        const data = await playerProfile(user);
         res.status(200).json({
             success: true,
             message: 'Profile updated successfully',
-            data: {
-                _id: user.id,
-                first_name: user.first_name,
-                last_name: user.last_name,
-                email: user.email,
-                mobileNumber: user.mobileNumber,
-                user_profile: user.user_profile,
-                businessName: user.businessName,
-                websiteLink: user.websiteLink,
-                role: user.role,
-                bio: user.bio,
-                primaryRole: user.primaryRole,
-                favoriteSports: user.favoriteSports,
-                socialLinks: user.socialLinks,
-                badges: user.badges,
-                isOnboarded: user.isOnboarded,
-                token: generateToken(user._id),
-                stats: {
-                    totalBookings: b,
-                    discussionsCreated: d,
-                    tournamentEntries: t
-                },
-                xp: calculatedXp,
-                skillLevel: calculatedLevel
-            }
+            data: { ...data, token: generateToken(user._id) }
         });
     } catch (error) {
         console.error(error);

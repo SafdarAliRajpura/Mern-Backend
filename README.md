@@ -85,7 +85,7 @@ Players earn XP for taking part:
 | Commenting on a discussion | +10 |
 | Each like your discussion receives | +5 |
 
-`GET /api/auth/me` recalculates the player's tier and global rank from their XP on every call (rank counts only player accounts), together with live booking, post and tournament counts:
+Each award is a single atomic database update that also sets the new tier, so rewards that land at the same moment never overwrite each other. `GET /api/auth/me` and `PUT /api/auth/profile` both return the player's XP, tier and global rank (rank counts only player accounts), together with live booking, post and tournament counts. The thresholds live in `utils/tiers.js`:
 
 | Tier | Rookie | Amateur | Semi-Pro | Pro | Elite | Legend |
 |---|---|---|---|---|---|---|

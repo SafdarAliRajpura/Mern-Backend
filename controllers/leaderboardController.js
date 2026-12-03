@@ -1,4 +1,8 @@
+const mongoose = require('mongoose');
 const User = require('../models/User');
+const { tierExpression } = require('../utils/tiers');
+
+const STAT_KEYS = ['totalBookings', 'discussionsCreated', 'commentsPosted', 'likesReceived'];
 
 exports.getLeaderboard = async (req, res) => {
     try {
@@ -6,7 +10,7 @@ exports.getLeaderboard = async (req, res) => {
             .select('first_name last_name user_profile xp skillLevel primaryRole badges stats')
             .sort({ xp: -1 })
             .limit(10);
-        
+
         res.json({
             success: true,
             data: topUsers
@@ -16,36 +20,20 @@ exports.getLeaderboard = async (req, res) => {
     }
 };
 
-// Internal Helper to add XP
+// Internal helper: award XP (and optionally bump one stat counter) in a single atomic update.
+// The skill tier is recalculated from the new XP inside the same update, so two rewards landing at
+// the same moment can never overwrite each other's XP or leave the tier out of step.
 exports.addXP = async (userId, amount, statKey = null) => {
     try {
-        const user = await User.findById(userId);
-        if (!user) return;
-
-        user.xp = (user.xp || 0) + amount;
-        
-        // Dynamic Stat Increment
-        if (statKey && user.stats.hasOwnProperty(statKey)) {
-            user.stats[statKey] += 1;
+        if (!userId || !mongoose.Types.ObjectId.isValid(String(userId))) return;
+        const set = { xp: { $add: [{ $ifNull: ['$xp', 0] }, Number(amount) || 0] } };
+        if (statKey && STAT_KEYS.includes(statKey)) {
+            set[`stats.${statKey}`] = { $add: [{ $ifNull: [`$stats.${statKey}`, 0] }, 1] };
         }
-
-        // Tier Thresholds
-        // Legend: 5001+
-        // Elite: 2501 - 5000
-        // Pro: 1001 - 2500
-        // Semi-Pro: 501 - 1000
-        // Amateur: 101 - 500
-        // Rookie: 0 - 100
-        const xp = user.xp;
-        let newLevel = 'Rookie';
-        if (xp > 5000) newLevel = 'Legend';
-        else if (xp > 2500) newLevel = 'Elite';
-        else if (xp > 1000) newLevel = 'Pro';
-        else if (xp > 500) newLevel = 'Semi-Pro';
-        else if (xp > 100) newLevel = 'Amateur';
-
-        user.skillLevel = newLevel;
-        await user.save();
+        await User.collection.updateOne(
+            { _id: new mongoose.Types.ObjectId(String(userId)) },
+            [{ $set: set }, { $set: { skillLevel: tierExpression('$xp') } }]
+        );
     } catch (err) {
         console.error('XP/Skill Error:', err);
     }
