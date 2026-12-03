@@ -9,8 +9,8 @@ const User = require('../models/User');
 exports.getDiscussions = async (req, res) => {
   try {
     const discussions = await Discussion.find()
-      .populate('author', 'name first_name last_name user_profile primaryRole')
-      .populate('comments.user', 'name first_name last_name user_profile primaryRole')
+      .populate('author', 'name first_name last_name user_profile primaryRole xp')
+      .populate('comments.user', 'name first_name last_name user_profile primaryRole xp')
       .sort({ createdAt: -1 });
     res.json(discussions);
   } catch (error) {
