@@ -99,10 +99,8 @@ exports.createBooking = async (req, res) => {
             }
         }
 
-        // Reward for booking
-        if (req.user) {
-            await addXP(req.user.id, 50, 'totalBookings');
-        }
+        // No XP here: walk-in bookings aren't linked to a player account, and req.user is the
+        // partner or admin recording it. Players earn booking XP when an online payment is verified.
 
         res.status(201).json({ success: true, data: booking });
     } catch (error) {

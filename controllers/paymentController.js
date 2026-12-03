@@ -4,9 +4,13 @@ const Booking = require('../models/Booking');
 const Venue = require('../models/Venue');
 const User = require('../models/User');
 const { createNotification } = require('./notificationController');
+const { addXP } = require('./leaderboardController');
 const { sendBookingConfirmation } = require('../utils/sendEmail');
 const { quoteSlot, slotConflictQuery, PENDING_HOLD_MINUTES } = require('../utils/bookingRules');
 const { isValidId } = require('../utils/validation');
+
+// XP a player earns when an online booking is paid for and confirmed
+const BOOKING_XP = 50;
 
 // Initialize Razorpay lazily to ensure env vars are loaded
 const getRazorpay = () => {
@@ -193,10 +197,20 @@ exports.verifyPayment = async (req, res) => {
             }
         }
 
-        booking.status = 'Confirmed';
-        booking.paymentId = razorpay_payment_id;
-        booking.color = 'bg-emerald-500';
-        await booking.save();
+        // Confirm atomically, so if the same payment is verified twice at once only one request
+        // confirms it and the player's booking XP is awarded exactly once
+        const confirmed = await Booking.findOneAndUpdate(
+            { _id: booking._id, status: { $nin: ['Confirmed', 'Completed'] } },
+            { $set: { status: 'Confirmed', paymentId: razorpay_payment_id, color: 'bg-emerald-500' } },
+            { returnDocument: 'after' }
+        );
+        if (!confirmed) {
+            const current = await Booking.findById(booking._id);
+            return res.status(200).json({ success: true, message: 'Payment already verified.', data: current });
+        }
+
+        // Reward the player for booking (check-in at the venue adds more)
+        await addXP(confirmed.userId, BOOKING_XP, 'totalBookings');
 
         await createNotification({
             recipient: booking.userId,
@@ -235,7 +249,7 @@ exports.verifyPayment = async (req, res) => {
             console.error('Partner Notification Failure in Payment Sync:', pNotifErr);
         }
 
-        res.status(200).json({ success: true, message: 'Payment verified successfully.', data: booking });
+        res.status(200).json({ success: true, message: 'Payment verified successfully.', data: confirmed });
     } catch (error) {
         console.error('Verify Payment Error:', error);
         res.status(500).json({ success: false, message: 'Server error during payment verification' });
