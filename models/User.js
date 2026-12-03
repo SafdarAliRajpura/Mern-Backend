@@ -102,4 +102,13 @@ const userSchema = new mongoose.Schema(
   }
 );
 
+// Never serialize secrets into API responses (password hash, push token)
+const stripSecrets = (doc, ret) => {
+  delete ret.password;
+  delete ret.pushToken;
+  return ret;
+};
+userSchema.set('toJSON', { transform: stripSecrets });
+userSchema.set('toObject', { transform: stripSecrets });
+
 module.exports = mongoose.model('User', userSchema);
