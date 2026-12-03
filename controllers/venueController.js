@@ -1,7 +1,7 @@
 const Venue = require('../models/Venue');
 const { notifyAdmins } = require('./notificationController');
 const { pick, escapeRegex } = require('../utils/validation');
-const { exposeImage, isDataUri, defaultVenueImage, sendStoredImage } = require('../utils/media');
+const { exposeImage, imageUrl, isDataUri, defaultVenueImage, sendStoredImage } = require('../utils/media');
 
 // Venue status lifecycle:
 //   Pending -> (admin approves) -> Active <-> Closed (partner toggles)
@@ -242,7 +242,7 @@ exports.getSportCategories = async (req, res) => {
             title: c._id,
             count: c.count,
             image: c.imageIsData
-                ? exposeImage(req, 'data:', `venues/${c.venueId}/image`, c.updatedAt)
+                ? imageUrl(req, `venues/${c.venueId}/image`, c.updatedAt)
                 : (c.hasImage ? c.imageUrl : null),
             desc: `Experience premium ${String(c._id).toLowerCase()} facilities across ${c.count} verified arenas.`
         }));
