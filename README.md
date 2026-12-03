@@ -23,15 +23,16 @@ TurfX lets athletes discover sports venues, book hourly slots, pay online and jo
 | | |
 |---|---|
 | 🔐 **Role-based auth** | JWT authentication for `user`, `partner` and `admin` roles, with partner onboarding and admin approval |
-| 🏟️ **Venue management** | Courts, operating slots, weekend and peak-hour pricing, image galleries and an admin approval workflow |
+| 🏟️ **Venue management** | Courts, operating slots, weekend and peak-hour pricing, image galleries, map coordinates and an admin approval workflow |
 | 📅 **Slot booking** | Live availability, conflict detection and 15-minute holds while a player pays |
 | 💳 **Razorpay payments** | Server-side pricing, HMAC signature verification and idempotent confirmation |
 | 🏆 **Tournaments** | Team registration with paid entry, capacity limits, deadlines and rosters |
 | 💬 **Community** | Discussions, likes, comments, events and a player leaderboard |
 | 📊 **Analytics** | Partner revenue and occupancy dashboards, plus platform-wide stats for admins |
 | 🔔 **Notifications** | In-app notifications plus transactional emails via Nodemailer |
+| 🎮 **XP and skill tiers** | Players earn XP for showing up and taking part, climb six tiers from Rookie to Legend, and get a live global rank. This powers the web app's player card and the leaderboard |
 | 🎯 **Arena Pro tools** | Saved tactic boards, match scorecards with career stats, and captain draft sessions |
-| ✅ **QR check-in** | Partners scan a player's booking QR code at the venue |
+| ✅ **QR check-in** | Partners scan a player's QR entry pass or type its 15-character pass code; check-in completes the booking and awards XP |
 
 ## 🏗️ Architecture
 
@@ -70,6 +71,27 @@ sequenceDiagram
 ```
 
 Unpaid holds are released automatically after `PENDING_HOLD_MINUTES`, so abandoned checkouts never block a slot for long.
+
+### XP and skill tiers
+
+Players earn XP for taking part:
+
+| Action | XP |
+|---|---:|
+| Booking and paying for a slot online | +50 |
+| Checking in at a booked match | +25 |
+| Starting a community discussion | +30 |
+| Reviewing a venue | +20 |
+| Commenting on a discussion | +10 |
+| Each like your discussion receives | +5 |
+
+`GET /api/auth/me` recalculates the player's tier and global rank from their XP on every call (rank counts only player accounts), together with live booking, post and tournament counts:
+
+| Tier | Rookie | Amateur | Semi-Pro | Pro | Elite | Legend |
+|---|---|---|---|---|---|---|
+| **From** | 0 XP | 100 XP | 500 XP | 1,000 XP | 2,500 XP | 5,000 XP |
+
+The web client turns this into the profile's player card: tier colours, an overall rating and a Rookie-to-Legend career path.
 
 ## 🧰 Tech stack
 
@@ -148,7 +170,7 @@ Base URL: `http://localhost:5000/api`. Protected routes expect `Authorization: B
 |---|---|---|---|
 | `POST` | `/register` | Public | Create a user or partner account |
 | `POST` | `/login` | Public | Log in and receive a JWT |
-| `GET` | `/me` | Auth | Current user's profile |
+| `GET` | `/me` | Auth | Current user's profile, with XP, skill tier, global rank and live stats |
 | `PUT` | `/onboard` | Partner | Complete partner onboarding |
 | `PUT` | `/profile` | Auth | Update profile |
 | `PUT` | `/change-password` | Auth | Change password |
@@ -161,7 +183,7 @@ Base URL: `http://localhost:5000/api`. Protected routes expect `Authorization: B
 
 | Method | Endpoint | Access | Description |
 |---|---|---|---|
-| `GET` | `/` | Public | Active venues (`?search=`, `?sport=`); `?owner=<id>` for a partner's venues; `?all=true` for admins |
+| `GET` | `/` | Public | Active venues with map coordinates (`?search=`, `?sport=`); `?owner=<id>` for a partner's venues; `?all=true` for admins |
 | `GET` | `/categories` | Public | Sport categories with venue counts |
 | `GET` | `/:id` | Public | Venue details |
 | `GET` | `/:id/image` · `/:id/images/:index` | Public | Venue cover and gallery images |
@@ -179,9 +201,9 @@ Base URL: `http://localhost:5000/api`. Protected routes expect `Authorization: B
 | `GET` | `/bookings` | Auth | Your bookings (partners: bookings at your venues; admins: all) |
 | `POST` | `/bookings` | Partner/Admin | Record an offline or walk-in booking |
 | `PATCH` | `/bookings/:id` | Partner/Admin | Update booking status |
-| `PATCH` | `/bookings/:id/check-in` | Partner/Admin | QR check-in at the venue |
+| `PATCH` | `/bookings/:id/check-in` | Partner/Admin | Check a player in by booking ID (from the QR) or the last 15 characters of it (typed pass code). Completes the booking and awards +25 XP |
 | `POST` | `/payments/order` | Auth | Price the slot, create a Razorpay order and hold the slot |
-| `POST` | `/payments/verify` | Auth | Verify the payment signature and confirm the booking |
+| `POST` | `/payments/verify` | Auth | Verify the payment signature, confirm the booking and award +50 XP (once, even if verified twice) |
 | `GET` | `/payments/checkout/:orderId` | Public | Hosted checkout page (used by the mobile app) |
 | `POST` | `/payments/callback` | Public | Razorpay redirect callback |
 
