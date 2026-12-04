@@ -8,7 +8,7 @@ const Venue = require('../models/Venue');
 const {
     parseIsoDate, formatBookingDate, parseTimeToMinutes, slotStartInstant, parseTimeSlot,
     computeHourlyRate, courtLabel, activeHoldFilter, slotConflictQuery, isNoShow, bookingMoney,
-    bookingPrice, venueSlots, venueCourts, venueDateIso, SLOT_MINUTES, PENDING_HOLD_MINUTES
+    bookingPrice, venueSlots, venueCourts, venueDateIso, bookingSlotStart, SLOT_MINUTES, PENDING_HOLD_MINUTES
 } = require('../utils/bookingRules');
 
 const SLOT_MS = SLOT_MINUTES * 60 * 1000;
@@ -190,6 +190,7 @@ exports.getArrivals = async (req, res) => {
                 venue: b.turfName,
                 sport: b.sport,
                 code: String(b._id).slice(-15).toUpperCase(),
+                start: (bookingSlotStart(b) || null)?.toISOString() || null,
                 checkInTime: b.checkInTime || null
             }))
             .sort((a, b) => daySortKey(a.time) - daySortKey(b.time) || String(a.courtName).localeCompare(String(b.courtName)));
