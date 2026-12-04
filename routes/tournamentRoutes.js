@@ -12,7 +12,11 @@ const {
     getTournamentRegistrations,
     getMyRegistrations,
     verifyTournamentPayment,
-    getTournamentImage
+    getTournamentImage,
+    drawBracket,
+    resetBracket,
+    setMatchResult,
+    clearMatchResult
 } = require('../controllers/tournamentController');
 
 const { protect, authorize } = require('../middleware/authMiddleware');
@@ -36,5 +40,11 @@ router.post('/', protect, authorize('partner', 'admin'), createTournament);
 router.patch('/:id', validateIdParam(), protect, authorize('partner', 'admin'), updateTournament);
 router.delete('/:id', validateIdParam(), protect, authorize('partner', 'admin'), deleteTournament);
 router.post('/:id/cancel', validateIdParam(), protect, authorize('partner', 'admin'), cancelTournament);
+
+// Knockout bracket: the draw and results
+router.post('/:id/bracket', validateIdParam(), protect, authorize('partner', 'admin'), drawBracket);
+router.delete('/:id/bracket', validateIdParam(), protect, authorize('partner', 'admin'), resetBracket);
+router.patch('/:id/bracket/matches/:key', validateIdParam(), protect, authorize('partner', 'admin'), setMatchResult);
+router.delete('/:id/bracket/matches/:key', validateIdParam(), protect, authorize('partner', 'admin'), clearMatchResult);
 
 module.exports = router;

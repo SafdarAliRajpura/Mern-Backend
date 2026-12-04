@@ -8,6 +8,9 @@ const { refundPayment, AUTO_REFUND_NOTE, MANUAL_REFUND_NOTE } = require('../util
 const { pick } = require('../utils/validation');
 const { exposeImage, isDataUri, sendStoredImage } = require('../utils/media');
 const { PENDING_HOLD_MINUTES } = require('../utils/bookingRules');
+const { playedCount, buildBracket, setResult, clearResult, roundName, findMatch, MAX_TEAMS } = require('../utils/bracket');
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const EDITABLE_FIELDS = [
     'name', 'description', 'category', 'location', 'date', 'time', 'entryFee', 'prizePool',
@@ -35,12 +38,19 @@ const registrationState = (t) => {
     const slotsLeft = Math.max(0, Number(t.totalSlots || 0) - Number(t.registeredTeams || 0));
 
     let computedStatus = t.status || 'Upcoming';
-    if (computedStatus !== 'Cancelled' && eventEnd && eventEnd.getTime() < now) computedStatus = 'Completed';
+    const drawn = Boolean(t.bracket && t.bracket.matches && t.bracket.matches.length);
+    if (computedStatus !== 'Cancelled' && drawn) {
+        // Once the draw is made, the results decide: Upcoming -> Ongoing (first result, or the day arrives) -> Completed (a champion)
+        const kickoff = endOfDay(t.date);
+        const started = playedCount(t.bracket) > 0 || (kickoff && kickoff.getTime() - DAY_MS < now);
+        computedStatus = t.bracket.champion && t.bracket.champion.name ? 'Completed' : started ? 'Ongoing' : 'Upcoming';
+    } else if (computedStatus !== 'Cancelled' && eventEnd && eventEnd.getTime() < now) computedStatus = 'Completed';
 
     let closedReason = null;
     if (computedStatus === 'Cancelled') closedReason = 'This tournament has been cancelled by the organiser.';
     else if (computedStatus === 'Completed') closedReason = 'This tournament has already taken place.';
     else if (computedStatus === 'Ongoing') closedReason = 'This tournament is already underway.';
+    else if (drawn) closedReason = 'The draw has been made, so registration is closed.';
     else if (deadline && deadline.getTime() < now) closedReason = 'Registration deadline has passed.';
     else if (slotsLeft <= 0) closedReason = 'All team slots are filled.';
 
@@ -241,6 +251,16 @@ exports.verifyTournamentPayment = async (req, res) => {
             return res.status(409).json({ success: false, message: `This tournament was cancelled by the organiser while you were paying. Your entry fee is being refunded. ${refund.ok ? AUTO_REFUND_NOTE : MANUAL_REFUND_NOTE}` });
         }
 
+        // The hold expired and the organiser made the draw before the payment came through
+        if (tournament.bracket && tournament.bracket.matches && tournament.bracket.matches.length) {
+            registration.status = 'Refund Pending';
+            registration.refundAmount = registration.amount;
+            await registration.save();
+            const refund = await refundPayment({ paymentId: razorpay_payment_id, amount: registration.amount, notes: { registrationId: String(registration._id), reason: 'Draw already made' } });
+            if (refund.ok) await TournamentRegistration.updateOne({ _id: registration._id }, { $set: { status: 'Refunded', refundId: refund.id, refundStatus: refund.status } });
+            return res.status(409).json({ success: false, message: `The draw for this tournament was made before your payment came through, so your team could not be added. Your entry fee is being refunded. ${refund.ok ? AUTO_REFUND_NOTE : MANUAL_REFUND_NOTE}` });
+        }
+
         // The hold may have expired and the event filled up in the meantime
         if (Number(tournament.registeredTeams || 0) >= Number(tournament.totalSlots || 0)) {
             registration.status = 'Refund Pending';
@@ -385,6 +405,8 @@ exports.updateTournament = async (req, res) => {
             return res.status(400).json({ success: false, message: 'This tournament is cancelled, so it can no longer be edited.' });
         }
         const updates = pick(req.body, EDITABLE_FIELDS);
+        // Once the draw is made the bracket sets the status
+        if (tournament.bracket && tournament.bracket.matches && tournament.bracket.matches.length) delete updates.status;
         if (updates.status === 'Cancelled') {
             return res.status(400).json({ success: false, message: 'Use "Cancel tournament" so that teams who paid are refunded.' });
         }
@@ -566,5 +588,236 @@ exports.getTournamentRegistrations = async (req, res) => {
     } catch (error) {
         console.error('Fetch Tournament Registrations Error:', error);
         res.status(500).json({ success: false, message: 'Failed to retrieve roster data.' });
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Knockout bracket (draw, results). The bracket lives on the tournament; see utils/bracket.js.
+// ---------------------------------------------------------------------------
+
+const hasDraw = (t) => Boolean(t && t.bracket && t.bracket.matches && t.bracket.matches.length);
+const statusFromBracket = (bracket) => {
+    if (bracket && bracket.champion && bracket.champion.name) return 'Completed';
+    return playedCount(bracket) > 0 ? 'Ongoing' : 'Upcoming';
+};
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// The owner (or an admin) of a tournament that is not cancelled
+const loadManagedTournament = async (req, res) => {
+    const tournament = await Tournament.findById(req.params.id);
+    if (!tournament) {
+        res.status(404).json({ success: false, message: 'Tournament not found' });
+        return null;
+    }
+    if (!isAdmin(req.user) && !isOwner(tournament, req.user)) {
+        res.status(403).json({ success: false, message: 'You can only run the draw for your own tournaments.' });
+        return null;
+    }
+    if (tournament.status === 'Cancelled') {
+        res.status(400).json({ success: false, message: 'This tournament is cancelled.' });
+        return null;
+    }
+    return tournament;
+};
+
+// Saves only if nobody else changed the bracket since we read it. Returns the saved tournament or null.
+const saveBracket = async (tournament, bracket) => {
+    const filter = { _id: tournament._id, status: { $ne: 'Cancelled' } };
+    if (hasDraw(tournament)) filter['bracket.revision'] = Number(tournament.bracket.revision || 0);
+    else filter['bracket.matches.0'] = { $exists: false };
+
+    const update = bracket
+        ? { $set: { bracket: { ...bracket, revision: (hasDraw(tournament) ? Number(tournament.bracket.revision || 0) : 0) + 1 }, status: statusFromBracket(bracket) } }
+        : { $unset: { bracket: 1 }, $set: { status: 'Upcoming' } };
+    return Tournament.findOneAndUpdate(filter, update, { returnDocument: 'after', runValidators: true });
+};
+
+const CHANGED_MESSAGE = 'Someone else just changed this bracket. Reload it and try again.';
+const bracketLink = (t) => `/tournaments?bracket=${t._id}`;
+
+const notifyTeams = async (regIds, messageFor) => {
+    if (!regIds.length) return;
+    const regs = await TournamentRegistration.find({ _id: { $in: regIds } }).select('userId');
+    await Promise.all(regs.map((r) => {
+        const message = messageFor(String(r._id));
+        return message && r.userId ? createNotification({ recipient: r.userId, type: 'TOURNAMENT', message, link: messageFor.link }) : null;
+    }));
+};
+
+// @route   POST /api/tournaments/:id/bracket
+// @desc    Make (or redo, while no results are in) the knockout draw from the confirmed teams.
+//          Body: { seeding: 'random' | 'manual', order?: [registrationId, ...] in seed order }
+// @access  Private (Owner Partner/Admin)
+exports.drawBracket = async (req, res) => {
+    try {
+        const tournament = await loadManagedTournament(req, res);
+        if (!tournament) return;
+        if (hasDraw(tournament) && playedCount(tournament.bracket) > 0) {
+            return res.status(400).json({ success: false, message: 'Results are already in, so the draw can no longer be redone.' });
+        }
+
+        const paying = await TournamentRegistration.countDocuments({ tournamentId: tournament._id, ...freshPendingFilter() });
+        if (paying > 0) {
+            return res.status(409).json({ success: false, code: 'PAYMENTS_IN_PROGRESS', message: `${plural(paying, 'team is', 'teams are')} still paying the entry fee. Try again in ${PENDING_HOLD_MINUTES} minutes, once they finish.` });
+        }
+
+        const regs = await TournamentRegistration.find({ tournamentId: tournament._id, status: 'Confirmed' }).select('teamName').sort({ createdAt: 1 });
+        if (regs.length < 2) {
+            return res.status(400).json({ success: false, message: 'You need at least 2 confirmed teams to make the draw.' });
+        }
+        if (regs.length > MAX_TEAMS) {
+            return res.status(400).json({ success: false, message: `A knockout draw can have at most ${MAX_TEAMS} teams.` });
+        }
+
+        const seeding = req.body?.seeding === 'manual' ? 'manual' : 'random';
+        let ordered;
+        if (Array.isArray(req.body?.order) && req.body.order.length) {
+            const ids = req.body.order.map(String);
+            const byId = new Map(regs.map((r) => [String(r._id), r]));
+            if (ids.length !== regs.length || new Set(ids).size !== ids.length || !ids.every((id) => byId.has(id))) {
+                return res.status(409).json({ success: false, code: 'TEAMS_CHANGED', message: 'The list of confirmed teams has changed. Reload it and try again.' });
+            }
+            ordered = ids.map((id) => byId.get(id));
+        } else {
+            ordered = [...regs];
+            for (let i = ordered.length - 1; i > 0; i--) {
+                const j = crypto.randomInt(i + 1);
+                [ordered[i], ordered[j]] = [ordered[j], ordered[i]];
+            }
+        }
+
+        const redo = hasDraw(tournament);
+        const bracket = buildBracket(ordered.map((r) => ({ regId: r._id, name: r.teamName })), seeding);
+        const saved = await saveBracket(tournament, bracket);
+        if (!saved) return res.status(409).json({ success: false, code: 'BRACKET_CHANGED', message: CHANGED_MESSAGE });
+
+        // Tell every team who they play first
+        const firstRound = bracket.matches.filter((m) => m.round === 1);
+        const opening = roundName(1, bracket.rounds);
+        const messageFor = (regId) => {
+            const m = firstRound.find((x) => [x.home, x.away].some((t) => t && String(t.regId) === regId));
+            if (!m) return null;
+            const mine = m.home && String(m.home.regId) === regId ? m.home : m.away;
+            const other = mine === m.home ? m.away : m.home;
+            const lead = `${redo ? 'The draw was redone' : 'The draw is out'} for ${tournament.name}.`;
+            return other
+                ? `${lead} ${mine.name} plays ${other.name} in the ${opening}.`
+                : `${lead} ${mine.name} has a bye into the ${roundName(2, bracket.rounds)}.`;
+        };
+        messageFor.link = bracketLink(tournament);
+        await notifyTeams(ordered.map((r) => r._id), messageFor);
+
+        res.status(redo ? 200 : 201).json({
+            success: true,
+            message: `${redo ? 'Draw redone' : 'Draw made'}: ${plural(regs.length, 'team', 'teams')}, ${plural(bracket.rounds, 'round', 'rounds')}.`,
+            data: serializeTournament(req, saved)
+        });
+    } catch (error) {
+        console.error('Draw Bracket Error:', error);
+        res.status(500).json({ success: false, message: 'Server Error' });
+    }
+};
+
+// @route   DELETE /api/tournaments/:id/bracket
+// @desc    Scrap the draw (only while no results are in). Registration reopens if the dates allow.
+// @access  Private (Owner Partner/Admin)
+exports.resetBracket = async (req, res) => {
+    try {
+        const tournament = await loadManagedTournament(req, res);
+        if (!tournament) return;
+        if (!hasDraw(tournament)) return res.status(400).json({ success: false, message: 'There is no draw to scrap.' });
+        if (playedCount(tournament.bracket) > 0) {
+            return res.status(400).json({ success: false, message: 'Results are already in, so the draw can no longer be scrapped.' });
+        }
+        const saved = await saveBracket(tournament, null);
+        if (!saved) return res.status(409).json({ success: false, code: 'BRACKET_CHANGED', message: CHANGED_MESSAGE });
+        res.status(200).json({ success: true, message: 'Draw scrapped.', data: serializeTournament(req, saved) });
+    } catch (error) {
+        console.error('Reset Bracket Error:', error);
+        res.status(500).json({ success: false, message: 'Server Error' });
+    }
+};
+
+const MATCH_KEY = /^r\d{1,2}m\d{1,3}$/;
+
+// @route   PATCH /api/tournaments/:id/bracket/matches/:key
+// @desc    Record or correct a result. Body: { homeScore, awayScore, winner? ('home'|'away', needed for a tie) }
+// @access  Private (Owner Partner/Admin)
+exports.setMatchResult = async (req, res) => {
+    try {
+        if (!MATCH_KEY.test(req.params.key)) return res.status(400).json({ success: false, message: 'Invalid match' });
+        const tournament = await loadManagedTournament(req, res);
+        if (!tournament) return;
+        if (!hasDraw(tournament)) return res.status(400).json({ success: false, message: 'Make the draw first.' });
+
+        const bracket = tournament.toObject().bracket;
+        const before = findMatch(bracket, req.params.key);
+        const previousWinner = before ? before.winner : null;
+        const hadChampion = Boolean(bracket.champion && bracket.champion.name);
+
+        const result = setResult(bracket, req.params.key, req.body || {});
+        if (result.error) return res.status(400).json({ success: false, message: result.error });
+
+        const saved = await saveBracket(tournament, bracket);
+        if (!saved) return res.status(409).json({ success: false, code: 'BRACKET_CHANGED', message: CHANGED_MESSAGE });
+
+        const m = result.match;
+        const winner = m.winner === 'home' ? m.home : m.away;
+        const loser = m.winner === 'home' ? m.away : m.home;
+        const score = (m.winner === 'home' ? `${m.homeScore}-${m.awayScore}` : `${m.awayScore}-${m.homeScore}`)
+            + (m.homeScore === m.awayScore ? ' on penalties' : '');
+        const champion = result.champion && result.champion.name ? result.champion : null;
+
+        if (previousWinner !== m.winner) {
+            const next = m.round < bracket.rounds ? roundName(m.round + 1, bracket.rounds) : null;
+            const messages = {
+                [String(winner.regId)]: champion
+                    ? `${winner.name} won ${tournament.name}! They beat ${loser.name} ${score} in the final.`
+                    : `${winner.name} beat ${loser.name} ${score} and go through to the ${next} of ${tournament.name}.`,
+                [String(loser.regId)]: `${loser.name} went out of ${tournament.name}, losing ${score} to ${winner.name}.`
+            };
+            const messageFor = (regId) => messages[regId] || null;
+            messageFor.link = bracketLink(tournament);
+            await notifyTeams([winner.regId, loser.regId], messageFor);
+
+            if (champion && !hadChampion) {
+                const others = bracket.teams.map((t) => t.regId).filter((id) => ![String(winner.regId), String(loser.regId)].includes(String(id)));
+                const shout = () => `${champion.name} are the champions of ${tournament.name}. Thanks for taking part!`;
+                shout.link = bracketLink(tournament);
+                await notifyTeams(others, shout);
+            }
+        }
+
+        res.status(200).json({
+            success: true,
+            message: champion ? `${champion.name} are the champions!` : `${winner.name} go through.`,
+            data: serializeTournament(req, saved)
+        });
+    } catch (error) {
+        console.error('Set Match Result Error:', error);
+        res.status(500).json({ success: false, message: 'Server Error' });
+    }
+};
+
+// @route   DELETE /api/tournaments/:id/bracket/matches/:key
+// @desc    Clear a result entered by mistake (only while the winner hasn't played their next match)
+// @access  Private (Owner Partner/Admin)
+exports.clearMatchResult = async (req, res) => {
+    try {
+        if (!MATCH_KEY.test(req.params.key)) return res.status(400).json({ success: false, message: 'Invalid match' });
+        const tournament = await loadManagedTournament(req, res);
+        if (!tournament) return;
+        if (!hasDraw(tournament)) return res.status(400).json({ success: false, message: 'Make the draw first.' });
+
+        const bracket = tournament.toObject().bracket;
+        const result = clearResult(bracket, req.params.key);
+        if (result.error) return res.status(400).json({ success: false, message: result.error });
+
+        const saved = await saveBracket(tournament, bracket);
+        if (!saved) return res.status(409).json({ success: false, code: 'BRACKET_CHANGED', message: CHANGED_MESSAGE });
+        res.status(200).json({ success: true, message: 'Result cleared.', data: serializeTournament(req, saved) });
+    } catch (error) {
+        console.error('Clear Match Result Error:', error);
+        res.status(500).json({ success: false, message: 'Server Error' });
     }
 };
