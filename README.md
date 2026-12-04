@@ -14,7 +14,7 @@
 
 ## 📖 Overview
 
-TurfX lets athletes discover sports venues, book hourly slots, pay online and join tournaments. Venue partners list and manage their turfs, and admins oversee the whole platform. This repository is the **REST API**. It handles authentication, venues, slot booking with real-time availability, Razorpay payments, tournaments, community features and analytics.
+TurfX lets athletes discover sports venues, book hourly slots, pay online and join tournaments. Venue partners list and manage their turfs, run their day from a schedule and a gate scanner, and run knockout tournaments, while admins oversee the whole platform. This repository is the **REST API**. It handles authentication, venues, slot booking with real-time availability, Razorpay payments and refunds, tournaments with live brackets, community features and analytics.
 
 > The web client lives in **[Responsive-Turf-Booking-Site](https://github.com/SafdarAliRajpura/Responsive-Turf-Booking-Site)**.
 
@@ -22,17 +22,20 @@ TurfX lets athletes discover sports venues, book hourly slots, pay online and jo
 
 | | |
 |---|---|
-| 🔐 **Role-based auth** | JWT authentication for `user`, `partner` and `admin` roles, with partner onboarding and admin approval |
+| 🔐 **Role-based auth** | JWT authentication for `user`, `partner` and `admin` roles, with partner onboarding, admin approval and emailed password reset links |
 | 🏟️ **Venue management** | Courts, operating slots, weekend and peak-hour pricing, image galleries, map coordinates and an admin approval workflow |
 | 📅 **Slot booking** | Live availability, conflict detection and 15-minute holds while a player pays |
 | 💳 **Razorpay payments** | Server-side pricing, HMAC signature verification and idempotent confirmation |
-| 🏆 **Tournaments** | Team registration with paid entry, capacity limits, deadlines and rosters |
+| ↩️ **Cancellations and refunds** | Players cancel their own bookings (full refund up to 24 hours before, 50% after); a venue cancelling refunds the player in full. Refunds go through Razorpay automatically, and any that can't start are kept as "Refund pending" for the team to finish |
+| 🗓️ **Day schedule** | A court-by-time grid for each venue and day, walk-in and phone bookings paid at the venue, and blocked slots taken off sale |
+| ✅ **Gate check-in** | Partners scan a player's QR entry pass or type its 15-character pass code. Check-in opens an hour before the slot, completes the booking and awards XP; today's arrivals list feeds the scanner |
+| 🏆 **Tournaments** | Team registration with paid entry, capacity limits, deadlines and rosters. Organisers can cancel an event and every paying team is refunded |
+| 🧩 **Knockout brackets** | Organisers make the draw (random or seeded by hand, byes to the top seeds) and enter scores; winners move on and the final crowns a champion. Status follows the bracket: Upcoming → Ongoing → Completed |
 | 💬 **Community** | Discussions, likes, comments, events and a player leaderboard |
-| 📊 **Analytics** | Partner revenue and occupancy dashboards, plus platform-wide stats for admins |
+| 📊 **Analytics** | A partner report over 30 days, 90 days, 12 months or all time: revenue, payout, occupancy, busy hours and per-venue and per-court figures, compared with the period before. Admins get platform-wide stats |
 | 🔔 **Notifications** | In-app notifications plus transactional emails via Nodemailer |
 | 🎮 **XP and skill tiers** | Players earn XP for showing up and taking part, climb six tiers from Rookie to Legend, and get a live global rank. This powers the web app's player card and the leaderboard |
 | 🎯 **Arena Pro tools** | Saved tactic boards, match scorecards with career stats, and captain draft sessions |
-| ✅ **QR check-in** | Partners scan a player's QR entry pass or type its 15-character pass code; check-in completes the booking and awards XP |
 
 ## 🏗️ Architecture
 
@@ -71,6 +74,35 @@ sequenceDiagram
 ```
 
 Unpaid holds are released automatically after `PENDING_HOLD_MINUTES`, so abandoned checkouts never block a slot for long.
+
+### Cancellations and refunds
+
+| Who cancels | When | Refund |
+|---|---|---|
+| Player | 24 hours or more before the slot | Full refund |
+| Player | Less than 24 hours before | 50% (the rest is a late-cancellation fee) |
+| Player | After the slot has started | Not allowed |
+| Venue partner or admin | Any time | Full refund, with the reason shown to the player |
+| Organiser cancels a tournament | Before it has finished | Every team that paid gets its entry fee back |
+
+`GET /api/bookings/:id/cancel-quote` shows the player exactly what they would get back before they confirm. Refunds are made through Razorpay (`utils/refunds.js`); if one can't start, the record stays as **Refund pending** so the team can finish it by hand. Slot times are read in the venue's timezone (`VENUE_UTC_OFFSET_MINUTES`).
+
+### Knockout brackets
+
+```mermaid
+flowchart LR
+    R["Registration<br/>(teams confirm and pay)"] --> D["Organiser makes the draw<br/>random or seeded by hand"]
+    D -->|"registration closes<br/>teams notified"| U["Upcoming"]
+    U -->|"first result<br/>or match day"| O["Ongoing"]
+    O -->|"final result"| C["Completed<br/>champion crowned"]
+```
+
+- **The draw** uses the confirmed teams. The bracket is the next power of two, seed 1 meets the lowest seed, and the missing places are byes that go to the top seeds. It waits while any team is still paying, and can be redone or scrapped until the first result is in.
+- **Results**: a level score needs the organiser to pick who went through (for example on penalties). The winner moves into their next match straight away. A result can be corrected or cleared until the winner has played their next match.
+- **Safety**: every change bumps a revision number, so if two people save at once the second is refused instead of overwriting the first. A payment that completes after the draw is refunded.
+- **Notifications** go to each team when the draw is made, after each of their matches, and when a champion is crowned, with a link straight to the bracket.
+
+The rules live in `utils/bracket.js`; the bracket is stored on the tournament.
 
 ### XP and skill tiers
 
@@ -135,8 +167,11 @@ npm run dev             # http://localhost:5000
 | `EMAIL_SERVICE` | | Mail service (default `gmail`) |
 | `EMAIL_USER` / `EMAIL_PASS` | | SMTP credentials (use a Gmail app password) |
 | `EMAIL_FROM` | | Sender shown on outgoing emails |
+| `FRONTEND_URL` | | Public address of the website, used for links in emails such as password reset (default `http://localhost:3000`) |
 | `COMMISSION_RATE` | | Platform commission percentage on bookings |
 | `PENDING_HOLD_MINUTES` | | How long an unpaid checkout holds a slot (default `15`) |
+| `VENUE_UTC_OFFSET_MINUTES` | | Venue timezone as minutes from UTC (default `330`, India). Used for slot start times, check-in and the 24-hour cancellation rule |
+| `CHECKIN_OPENS_MINUTES` | | How long before a slot players can check in (default `60`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | | Used only by `seed_admin.js` |
 
 > [!IMPORTANT]
@@ -170,6 +205,8 @@ Base URL: `http://localhost:5000/api`. Protected routes expect `Authorization: B
 |---|---|---|---|
 | `POST` | `/register` | Public | Create a user or partner account |
 | `POST` | `/login` | Public | Log in and receive a JWT |
+| `POST` | `/forgot-password` | Public | Email a one-time reset link, valid for 30 minutes (rate-limited) |
+| `POST` | `/reset-password` | Public | Set a new password with the emailed token |
 | `GET` | `/me` | Auth | Current user's profile, with XP, skill tier, global rank and live stats |
 | `PUT` | `/onboard` | Partner | Complete partner onboarding |
 | `PUT` | `/profile` | Auth | Update profile |
@@ -199,9 +236,15 @@ Base URL: `http://localhost:5000/api`. Protected routes expect `Authorization: B
 |---|---|---|---|
 | `GET` | `/bookings/public` | Public | Occupied slots for a venue and date |
 | `GET` | `/bookings` | Auth | Your bookings (partners: bookings at your venues; admins: all) |
-| `POST` | `/bookings` | Partner/Admin | Record an offline or walk-in booking |
-| `PATCH` | `/bookings/:id` | Partner/Admin | Update booking status |
-| `PATCH` | `/bookings/:id/check-in` | Partner/Admin | Check a player in by booking ID (from the QR) or the last 15 characters of it (typed pass code). Completes the booking and awards +25 XP |
+| `POST` | `/bookings` | Partner/Admin | Record an offline booking |
+| `PATCH` | `/bookings/:id` | Partner/Admin | Update booking status; cancelling a paid online booking refunds it in full |
+| `GET` | `/bookings/:id/cancel-quote` | Auth | What the player would get back if they cancelled now |
+| `PATCH` | `/bookings/:id/cancel` | Auth | The player cancels their own booking; paid bookings are refunded through Razorpay |
+| `GET` | `/bookings/schedule?venueId=&date=` | Partner/Admin | Court-by-time grid for one venue and day, with bookings, walk-ins and blocked slots |
+| `POST` | `/bookings/walk-in` | Partner/Admin | Record a walk-in or phone booking paid at the venue |
+| `POST` · `DELETE` | `/bookings/blocks` · `/bookings/blocks/:id` | Partner/Admin | Take slots off sale, or put one back |
+| `GET` | `/bookings/arrivals?venueId=` | Partner/Admin | Today's bookings at your venues, for the gate scanner |
+| `PATCH` | `/bookings/:id/check-in` | Partner/Admin | Check a player in by booking ID (from the QR) or the last 15 characters of it (typed pass code), from an hour before the slot until it ends. Completes the booking and awards +25 XP |
 | `POST` | `/payments/order` | Auth | Price the slot, create a Razorpay order and hold the slot |
 | `POST` | `/payments/verify` | Auth | Verify the payment signature, confirm the booking and award +50 XP (once, even if verified twice) |
 | `GET` | `/payments/checkout/:orderId` | Public | Hosted checkout page (used by the mobile app) |
@@ -214,14 +257,19 @@ Base URL: `http://localhost:5000/api`. Protected routes expect `Authorization: B
 
 | Method | Endpoint | Access | Description |
 |---|---|---|---|
-| `GET` | `/` | Public | All tournaments with computed status and slots left |
-| `GET` | `/:id` | Public | Tournament details |
+| `GET` | `/` | Public | All tournaments with computed status, slots left and the bracket once drawn |
+| `GET` | `/:id` | Public | Tournament details, including the bracket |
 | `POST` | `/:id/register` | Auth | Register a team (paid events return a Razorpay order) |
 | `POST` | `/registrations/verify` | Auth | Verify the entry-fee payment |
 | `GET` | `/my-registrations` | Auth | Your team registrations |
 | `GET` | `/my-tournaments` | Partner/Admin | Tournaments you organise |
 | `GET` | `/:id/registrations` | Partner/Admin | Registered teams |
-| `POST` · `PATCH` · `DELETE` | `/` · `/:id` | Partner/Admin | Create, update and delete tournaments |
+| `POST` · `PATCH` · `DELETE` | `/` · `/:id` | Partner/Admin | Create, update and delete tournaments (deleting is only for events nobody has entered) |
+| `POST` | `/:id/cancel` | Owner/Admin | Cancel the tournament and refund every team that paid |
+| `POST` | `/:id/bracket` | Owner/Admin | Make (or redo) the draw. Body: `{ seeding: 'random' \| 'manual', order?: [registrationId] }` |
+| `DELETE` | `/:id/bracket` | Owner/Admin | Scrap the draw (only before any results) |
+| `PATCH` | `/:id/bracket/matches/:key` | Owner/Admin | Record or correct a result. Body: `{ homeScore, awayScore, winner? }`; `winner` (`home`/`away`) is needed for a level score |
+| `DELETE` | `/:id/bracket/matches/:key` | Owner/Admin | Clear a result entered by mistake |
 
 </details>
 
@@ -250,6 +298,7 @@ Base URL: `http://localhost:5000/api`. Protected routes expect `Authorization: B
 | Method | Endpoint | Access | Description |
 |---|---|---|---|
 | `GET` | `/analytics/dashboard` | Partner/Admin | Revenue, occupancy and player metrics |
+| `GET` | `/analytics/partner-report?range=30d\|90d\|12m\|all` | Partner/Admin | Partner report: totals against the previous period, a time series, per-venue and per-court figures, a busy-hours heatmap and payout |
 | `GET` | `/analytics/platform-stats` | Public | Platform-wide stats |
 | `GET` | `/notifications` | Auth | Your notifications |
 | `PUT` | `/notifications/:id/read` · `/read-all` | Auth | Mark as read |
@@ -279,7 +328,8 @@ Base URL: `http://localhost:5000/api`. Protected routes expect `Authorization: B
 - **Trusted pricing**: the server computes every amount; client-sent prices are ignored
 - **Payment integrity**: constant-time HMAC signature checks, ownership checks and idempotent verification
 - **Abuse protection**: rate limits on login (per account and per IP), signup and the contact form
-- **Input validation**: ObjectId validation on route parameters, field whitelists on updates, image-only uploads
+- **Input validation**: ObjectId validation on route parameters, field whitelists on updates, image-only uploads with a size limit and a clear error for oversized photos
+- **Password reset**: single-use tokens stored only as hashes, valid for 30 minutes, with rate limits per IP and per email
 - **Data hygiene**: password hashes and push tokens are never returned in API responses
 - **Secrets**: no hardcoded fallbacks; the server won't start without a strong `JWT_SECRET`
 
@@ -294,7 +344,7 @@ Mern-Backend/
 ├── models/             # Mongoose schemas
 ├── routes/             # Express routers mounted under /api
 ├── services/           # Background jobs (hold expiry)
-├── utils/              # Booking rules, media helpers, validation, email
+├── utils/              # Booking rules, brackets, refunds, tiers, media helpers, validation, email
 ├── uploads/            # Static assets (default venue image)
 └── seed_admin.js       # Admin account bootstrap
 ```
