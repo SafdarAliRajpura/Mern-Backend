@@ -64,6 +64,24 @@ const nameTaken = async (name, exceptId) => {
     return Boolean(await Venue.exists(q));
 };
 
+// Photos are stored inside the venue document, which MongoDB caps at 16MB.
+// Keep well under that so the rest of the venue always fits.
+const MAX_PHOTOS = 12;
+const MAX_PHOTO_BYTES = 14 * 1024 * 1024;
+const storedLength = (img) => (typeof img === 'string' && isDataUri(img) ? img.length : 0);
+
+// existing: the saved venue when updating, so photos that aren't being changed still count
+const photoSizeError = (data, existing) => {
+    const images = data.images !== undefined ? data.images : (existing ? existing.images : []);
+    const image = data.image !== undefined ? data.image : (existing ? existing.image : undefined);
+    const list = Array.isArray(images) ? images : [];
+    if (list.length > MAX_PHOTOS) return `You can add up to ${MAX_PHOTOS} photos. Please remove a few and try again.`;
+    // The cover photo is saved separately from the gallery, so it counts again
+    const total = list.reduce((sum, img) => sum + storedLength(img), 0) + storedLength(image);
+    if (total > MAX_PHOTO_BYTES) return 'Your photos are too large together. Please use fewer or smaller photos and try again.';
+    return null;
+};
+
 const validateVenuePayload = (data) => {
     if (data.price !== undefined && !(Number(data.price) > 0)) return 'Price must be a positive number';
     for (const key of ['weekendPrice', 'peakHourPrice']) {
@@ -154,7 +172,7 @@ exports.getVenueImage = async (req, res) => {
 exports.createVenue = async (req, res) => {
     try {
         const data = pick(req.body, EDITABLE_FIELDS);
-        const validationError = validateVenuePayload(data);
+        const validationError = validateVenuePayload(data) || photoSizeError(data);
         if (validationError) return res.status(400).json({ success: false, message: validationError });
 
         if (typeof data.name === 'string') data.name = data.name.trim();
@@ -218,7 +236,7 @@ exports.updateVenueStatus = async (req, res) => {
             updates.status = status;
         }
 
-        const validationError = validateVenuePayload(updates);
+        const validationError = validateVenuePayload(updates) || photoSizeError(updates, venue);
         if (validationError) return res.status(400).json({ success: false, message: validationError });
 
         const oldName = venue.name;
