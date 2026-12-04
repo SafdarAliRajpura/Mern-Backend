@@ -3,229 +3,164 @@ const User = require('../models/User');
 const Venue = require('../models/Venue');
 const { serializeVenue } = require('./venueController');
 const Tournament = require('../models/Tournament');
+const TournamentRegistration = require('../models/TournamentRegistration');
+const { bookingSlotStart, isNoShow, bookingMoney, isActiveBooking, COMMISSION_RATE } = require('../utils/bookingRules');
+
+const DAY = 24 * 60 * 60 * 1000;
+const PERF_COLORS = ['#a855f7', '#39ff14', '#00f3ff', '#ff00ff', '#facc15'];
+const moneyOf = bookingMoney;
+const isActive = isActiveBooking;
 
 // @desc    Get dashboard metrics for Partner/Admin
 // @route   GET /api/analytics/dashboard
 // @access  Private (Partner/Admin)
+// Every date here is the day the game is played (not the day it was booked).
 const getDashboardMetrics = async (req, res) => {
     try {
-        if (!req.user) {
-            return res.status(401).json({ success: false, message: 'Not authorized' });
-        }
+        const role = String(req.user.role || '').toLowerCase();
+        const admin = role === 'admin';
+        const now = Date.now();
 
-        const now = new Date();
-        const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-        const sixtyDaysAgo = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
+        const venues = await Venue.find(admin ? {} : { owner: req.user.id }).select('name slots courts').lean();
+        const venueNames = venues.map((v) => v.name);
+        const bookingsQuery = admin ? {} : { turfName: { $in: venueNames } };
+        const bookings = await Booking.find(bookingsQuery)
+            .select('turfName user userId date timeSlot price status orderId paymentId adminCommission partnerShare refundAmount isCheckedIn createdAt')
+            .lean();
 
-        // 1. Resolve Venue Ownership & Capacity
-        let bookingsQuery = {};
-        let totalPotentialSlotsPerDay = 0;
-        const userRole = req.user.role?.toLowerCase() || 'user';
-        
-        if (userRole === 'partner') {
-            const myVenues = await Venue.find({ owner: req.user.id }).lean();
-            const myVenueNames = myVenues.map(v => v.name);
-            bookingsQuery = { turfName: { $in: myVenueNames } };
-            totalPotentialSlotsPerDay = myVenues.reduce((sum, v) => sum + (v.slots?.length || 0), 0);
-        } else if (userRole === 'admin') {
-            // Admin sees everything
-            const allVenues = await Venue.find({}).lean();
-            totalPotentialSlotsPerDay = allVenues.reduce((sum, v) => sum + (v.slots?.length || 0), 0);
-        }
+        // Slot-hours a day across every court of every venue
+        const dailyCapacity = venues.reduce((sum, v) => sum + (v.slots?.length || 0) * Math.max(1, v.courts?.length || 0), 0);
 
-        // 2. Current Period Data (Last 30 Days)
-        const currentBookings = await Booking.find({ 
-            ...bookingsQuery,
-            createdAt: { $gte: thirtyDaysAgo }
+        const rows = bookings.map((b) => {
+            const start = bookingSlotStart(b);
+            return { b, at: (start || new Date(b.createdAt)).getTime(), money: moneyOf(b), active: isActive(b), noShow: isNoShow(b, now) };
         });
 
-        const currentRevenue = currentBookings
-            .filter(b => ['Confirmed', 'confirmed', 'Completed', 'completed'].includes(b.status))
-            .reduce((sum, b) => {
-                const num = parseInt(b.price ? b.price.toString().replace(/[^0-9]/g, '') : '0', 10);
-                return sum + (isNaN(num) ? 0 : num);
-            }, 0);
+        const inRange = (from, to) => rows.filter((r) => r.at >= from && r.at < to);
+        const periodStats = (list) => {
+            const played = list.filter((r) => r.active);
+            return {
+                gross: list.reduce((s, r) => s + r.money.gross, 0),
+                net: list.reduce((s, r) => s + r.money.net, 0),
+                bookings: played.length,
+                players: new Set(played.map((r) => String(r.b.userId || r.b.user))).size,
+                occupancy: dailyCapacity > 0 ? Math.min(100, (played.length / (dailyCapacity * 30)) * 100) : 0,
+                noShows: list.filter((r) => r.noShow).length
+            };
+        };
+        const current = periodStats(inRange(now - 30 * DAY, now));
+        const previous = periodStats(inRange(now - 60 * DAY, now - 30 * DAY));
 
-        const currentPlayers = new Set(currentBookings.map(b => b.userId?.toString() || b.user)).size;
-
-        // 3. Previous Period Data (30-60 Days Ago)
-        const prevBookings = await Booking.find({ 
-            ...bookingsQuery,
-            createdAt: { $gte: sixtyDaysAgo, $lt: thirtyDaysAgo }
-        });
-
-        const prevRevenue = prevBookings
-            .filter(b => ['Confirmed', 'confirmed', 'Completed', 'completed'].includes(b.status))
-            .reduce((sum, b) => {
-                const num = parseInt(b.price ? b.price.toString().replace(/[^0-9]/g, '') : '0', 10);
-                return sum + (isNaN(num) ? 0 : num);
-            }, 0);
-
-        const prevPlayers = new Set(prevBookings.map(b => b.userId?.toString() || b.user)).size;
-
-        // 4. Trends Calculation
         const calcTrend = (curr, prev) => {
-            if (prev === 0) return curr > 0 ? 100 : 0;
+            if (!prev) return curr > 0 ? 100 : 0;
             return parseFloat((((curr - prev) / prev) * 100).toFixed(1));
         };
 
-        const totalCapacity30Days = totalPotentialSlotsPerDay * 30;
-        // Only bookings that really used a slot count towards occupancy (not expired/cancelled checkouts)
-        const occupied = (list) => list.filter(b => /^(confirmed|completed)$/i.test(b.status || '')).length;
-        const currentOccupancyRate = totalCapacity30Days > 0 ? (occupied(currentBookings) / totalCapacity30Days) * 100 : 0;
-        const prevOccupancyRate = totalCapacity30Days > 0 ? (occupied(prevBookings) / totalCapacity30Days) * 100 : 0;
+        // All-time totals
+        const active = rows.filter((r) => r.active);
+        const totalRevenue = rows.reduce((s, r) => s + r.money.gross, 0);
+        const netEarnings = rows.reduce((s, r) => s + r.money.net, 0);
+        const platformEarnings = rows.reduce((s, r) => s + r.money.platform, 0);
 
-        const trends = {
-            revenue: calcTrend(currentRevenue, prevRevenue),
-            bookings: calcTrend(currentBookings.length, prevBookings.length),
-            players: calcTrend(currentPlayers, prevPlayers),
-            occupancy: calcTrend(currentOccupancyRate, prevOccupancyRate)
-        };
-
-        // 5. Totals (All time)
-        const totalBookings = await Booking.countDocuments(bookingsQuery);
-        const allConfirmed = await Booking.find({ 
-            ...bookingsQuery, 
-            status: { $in: ['Confirmed', 'confirmed', 'Completed', 'completed'] } 
-        });
-        
-        const totalRevenue = allConfirmed.reduce((sum, b) => {
-            const num = parseInt(b.price ? b.price.toString().replace(/[^0-9]/g, '') : '0', 10);
-            return sum + (isNaN(num) ? 0 : num);
-        }, 0);
-        
-        const totalRegisteredUsers = await User.countDocuments({ role: { $ne: 'partner' } });
-
-        const distinctUserIds = await Booking.distinct('userId', bookingsQuery);
-        const distinctUserNames = await Booking.distinct('user', bookingsQuery);
-        const activePlayersCount = new Set([
-            ...distinctUserIds.filter(id => !!id).map(id => id.toString()),
-            ...distinctUserNames
+        // Players: everyone who booked, plus everyone in a confirmed tournament team
+        const tournaments = await Tournament.find(admin ? {} : { owner: req.user.id }).select('_id').lean();
+        const regs = await TournamentRegistration.find({ tournamentId: { $in: tournaments.map((t) => t._id) }, status: 'Confirmed' })
+            .select('userId players').lean();
+        const activePlayers = new Set([
+            ...active.map((r) => String(r.b.userId || r.b.user)),
+            ...regs.map((r) => String(r.userId)),
+            ...regs.flatMap((r) => r.players || [])
         ]).size;
 
-        // 6. Monthly Revenue for Chart (Last 12 Months)
+        // Last 12 months, by play date
+        const today = new Date(now);
         const chartData = [];
         for (let i = 11; i >= 0; i--) {
-            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-            const start = new Date(d.getFullYear(), d.getMonth(), 1);
-            const end = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59);
-
-            const monthBookings = await Booking.find({
-                ...bookingsQuery,
-                status: { $in: ['Confirmed', 'Completed'] },
-                createdAt: { $gte: start, $lte: end }
-            }).lean();
-
-            const monthRev = monthBookings.reduce((sum, b) => {
-                const num = parseInt(b.price ? b.price.toString().replace(/[^0-9]/g, '') : '0', 10);
-                return sum + (isNaN(num) ? 0 : num);
-            }, 0);
-
+            const start = new Date(today.getFullYear(), today.getMonth() - i, 1).getTime();
+            const end = new Date(today.getFullYear(), today.getMonth() - i + 1, 1).getTime();
+            const list = inRange(start, end);
             chartData.push({
-                month: start.toLocaleString('default', { month: 'short' }),
-                revenue: monthRev
+                month: new Date(start).toLocaleString('en-IN', { month: 'short' }),
+                revenue: Math.round(list.reduce((s, r) => s + r.money.gross, 0)),
+                net: Math.round(list.reduce((s, r) => s + r.money.net, 0))
             });
         }
 
-        // 7. Last 7 Days Data (Granular for Analytics page)
+        // Last 7 days including today, by play date
+        const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
         const last7Days = [];
         for (let i = 6; i >= 0; i--) {
-            const d = new Date(now);
-            d.setDate(d.getDate() - i);
-            const startDay = new Date(d.setHours(0,0,0,0));
-            const endDay = new Date(d.setHours(23,59,59,999));
-
-            const dayBookings = await Booking.find({
-                ...bookingsQuery,
-                status: { $in: ['Confirmed', 'Completed'] },
-                createdAt: { $gte: startDay, $lte: endDay }
-            });
-
-            const dayRev = dayBookings.reduce((sum, b) => {
-                const num = parseInt(b.price ? b.price.toString().replace(/[^0-9]/g, '') : '0', 10);
-                return sum + (isNaN(num) ? 0 : num);
-            }, 0);
-
+            const start = midnight - i * DAY;
+            const list = inRange(start, start + DAY);
             last7Days.push({
-                name: d.toLocaleDateString('default', { weekday: 'short' }),
-                revenue: dayRev,
-                bookings: dayBookings.length
+                name: new Date(start).toLocaleDateString('en-IN', { weekday: 'short' }),
+                revenue: Math.round(list.reduce((s, r) => s + r.money.gross, 0)),
+                net: Math.round(list.reduce((s, r) => s + r.money.net, 0)),
+                bookings: list.filter((r) => r.active).length
             });
         }
 
-        // 8. Venue Performance
-        const venueMap = {};
-        allConfirmed.forEach(b => {
-            const name = b.turfName || 'Unnamed Venue';
-            const price = parseInt(b.price ? b.price.toString().replace(/[^0-9]/g, '') : '0', 10);
-            if (!venueMap[name]) venueMap[name] = { name, value: 0, count: 0 };
-            venueMap[name].value += isNaN(price) ? 0 : price;
-            venueMap[name].count += 1;
+        // Per venue, all time
+        const byVenue = {};
+        rows.forEach((r) => {
+            const name = r.b.turfName || 'Unnamed venue';
+            byVenue[name] = byVenue[name] || { name, value: 0, net: 0, count: 0 };
+            byVenue[name].value += r.money.gross;
+            byVenue[name].net += r.money.net;
+            if (r.active) byVenue[name].count += 1;
         });
-
-        const COLORS = ['#a855f7', '#39ff14', '#00f3ff', '#ff00ff', '#facc15'];
-        const turfPerformance = Object.values(venueMap)
+        const turfPerformance = Object.values(byVenue)
+            .filter((v) => v.count > 0 || v.value > 0)
             .sort((a, b) => b.value - a.value)
             .slice(0, 5)
-            .map((v, idx) => ({
-                ...v,
-                color: COLORS[idx % COLORS.length]
-            }));
+            .map((v, i) => ({ ...v, value: Math.round(v.value), net: Math.round(v.net), color: PERF_COLORS[i % PERF_COLORS.length] }));
 
-        // 9. Today's Real-Time Occupancy
-        const startOfToday = new Date();
-        startOfToday.setHours(0,0,0,0);
-        const todaysBookingsCount = await Booking.countDocuments({
-            ...bookingsQuery,
-            createdAt: { $gte: startOfToday }
-        });
-        
-        const occupancyPercentage = totalPotentialSlotsPerDay > 0 
-            ? Math.round((todaysBookingsCount / totalPotentialSlotsPerDay) * 100) 
-            : 0;
+        // Today at a glance
+        const todayRows = inRange(midnight, midnight + DAY).filter((r) => r.active || r.noShow);
+        const todayStats = {
+            bookings: todayRows.length,
+            checkedIn: todayRows.filter((r) => r.b.isCheckedIn).length,
+            upcoming: todayRows.filter((r) => r.at > now && !r.b.isCheckedIn).length,
+            net: Math.round(todayRows.reduce((s, r) => s + r.money.net, 0))
+        };
 
-        // 9. Advanced Player Intelligence (Bookings + Tournaments)
-        const TournamentRegistration = require('../models/TournamentRegistration');
-        const tournamentsQuery = userRole === 'admin' ? {} : { owner: req.user.id };
-        const myTournaments = await Tournament.find(tournamentsQuery).lean();
-        const tournamentIds = myTournaments.map(t => t._id);
-        
-        const tournamentRegs = await TournamentRegistration.find({ tournamentId: { $in: tournamentIds } }).lean();
-        
-        const tournamentPlayerIds = tournamentRegs.map(reg => reg.userId?.toString()).filter(id => !!id);
-        const tournamentPlayerNames = tournamentRegs.flatMap(reg => reg.players || []);
-        
-        const finalActivePlayersCount = new Set([
-            ...distinctUserIds.filter(id => !!id).map(id => id.toString()),
-            ...distinctUserNames,
-            ...tournamentPlayerIds,
-            ...tournamentPlayerNames
-        ]).size;
-
-        const avgBookingValue = totalBookings > 0 ? Math.round(totalRevenue / totalBookings) : 0;
-        const conversionRate = totalBookings > 0 ? ((finalActivePlayersCount / (totalBookings * 1.5)) * 10).toFixed(1) : 0; 
-
-        // 10. Recent Bookings for list
-        const recentBookingsList = await Booking.find(bookingsQuery)
+        const recentBookings = await Booking.find(bookingsQuery)
             .populate('userId', 'first_name last_name user_profile')
             .sort({ createdAt: -1 })
-            .limit(5);
+            .limit(5)
+            .lean();
 
         res.status(200).json({
             success: true,
             data: {
-                totalBookings,
+                totalBookings: active.length,
                 totalRevenue: Math.round(totalRevenue),
-                activePlayers: finalActivePlayersCount,
-                totalUsers: totalRegisteredUsers,
-                avgBookingValue,
-                conversionRate: `${conversionRate}%`,
-                occupancyPercentage: `${Math.round(currentOccupancyRate)}%`,
-                trends,
+                netEarnings: Math.round(netEarnings),
+                platformEarnings: Math.round(platformEarnings),
+                commissionRate: Math.round(COMMISSION_RATE() * 100),
+                activePlayers,
+                totalUsers: admin ? await User.countDocuments({ role: { $ne: 'partner' } }) : undefined,
+                avgBookingValue: active.length ? Math.round(totalRevenue / active.length) : 0,
+                occupancyPercentage: `${Math.round(current.occupancy)}%`,
+                last30Days: {
+                    revenue: Math.round(current.gross),
+                    net: Math.round(current.net),
+                    bookings: current.bookings,
+                    players: current.players,
+                    noShows: current.noShows
+                },
+                trends: {
+                    revenue: calcTrend(current.gross, previous.gross),
+                    net: calcTrend(current.net, previous.net),
+                    bookings: calcTrend(current.bookings, previous.bookings),
+                    players: calcTrend(current.players, previous.players),
+                    occupancy: calcTrend(current.occupancy, previous.occupancy)
+                },
+                today: todayStats,
                 chartData,
                 last7Days,
                 turfPerformance,
-                recentBookings: recentBookingsList,
+                recentBookings: recentBookings.map((b) => ({ ...b, noShow: isNoShow(b, now), venueShare: Math.round(moneyOf(b).net) })),
                 systemStatus: 'Optimal'
             }
         });

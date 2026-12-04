@@ -15,7 +15,9 @@ const tournamentSchema = new mongoose.Schema({
     teamSize: { type: Number, default: 5 },
     registeredTeams: { type: Number, default: 0 },
     image: { type: String },
-    status: { type: String, enum: ['Upcoming', 'Ongoing', 'Completed'], default: 'Upcoming' },
+    status: { type: String, enum: ['Upcoming', 'Ongoing', 'Completed', 'Cancelled'], default: 'Upcoming' },
+    cancelledAt: { type: Date },
+    cancelReason: { type: String, maxlength: 200 },
     owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     lastRegistrationDate: { type: String }
 }, { timestamps: true });

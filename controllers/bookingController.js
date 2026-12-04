@@ -5,11 +5,13 @@ const User = require('../models/User');
 const { createNotification } = require('./notificationController');
 const { addXP } = require('./leaderboardController');
 const Venue = require('../models/Venue');
-const { activeHoldFilter, slotConflictQuery, parseTimeSlot, cancellationQuote, FULL_REFUND_HOURS, LATE_CANCEL_FEE_PERCENT } = require('../utils/bookingRules');
+const {
+    activeHoldFilter, slotConflictQuery, parseTimeSlot, cancellationQuote, FULL_REFUND_HOURS, LATE_CANCEL_FEE_PERCENT,
+    bookingSlotStart, formatVenueTime, isNoShow, SLOT_MINUTES, CHECKIN_OPENS_MINUTES, bookingMoney
+} = require('../utils/bookingRules');
+const { refundPayment, AUTO_REFUND_NOTE, MANUAL_REFUND_NOTE } = require('../utils/refunds');
 
 const BOOKING_STATUSES = ['Pending', 'Confirmed', 'Completed', 'Cancelled', 'Rejected', 'Expired', 'Refund Pending', 'Refunded'];
-// Partners manage their own venue's bookings but can never mark an unpaid online booking as paid
-const PARTNER_STATUSES = ['Confirmed', 'Completed', 'Cancelled', 'Rejected'];
 const STATUS_COLORS = {
     Pending: 'bg-yellow-500', Confirmed: 'bg-emerald-500', Completed: 'bg-blue-500',
     Cancelled: 'bg-red-500', Rejected: 'bg-red-500', Expired: 'bg-slate-500',
@@ -157,20 +159,106 @@ exports.getAllBookings = async (req, res) => {
         }
         // Admin stays empty query (returns all)
 
-        const bookings = await Booking.find(query).sort({ createdAt: -1 });
-        res.status(200).json({ success: true, data: bookings });
+        const bookings = await Booking.find(query).sort({ createdAt: -1 }).lean();
+        // noShow: the slot ended and the player never checked in (worked out live, nothing is stored)
+        const now = Date.now();
+        // venueShare: what the venue keeps from this booking (after TurfX's commission on online payments)
+        res.status(200).json({ success: true, data: bookings.map((b) => ({ ...b, noShow: isNoShow(b, now), venueShare: Math.round(bookingMoney(b).net) })) });
     } catch (error) {
         console.error("Get All Bookings Error:", error);
         res.status(500).json({ success: false, message: 'Server Error' });
     }
 };
 
+// Status changes a partner can make, by the booking's current status. Anything else is closed:
+// a cancelled or refunded booking can't be brought back, and a used one can't be cancelled.
+const PARTNER_TRANSITIONS = {
+    pending: ['Confirmed', 'Cancelled', 'Rejected'],
+    confirmed: ['Completed', 'Cancelled'],
+};
+
+const priceOf = (booking) => {
+    const n = parseFloat(String(booking.price || '').replace(/[^0-9.]/g, ''));
+    return Number.isFinite(n) ? n : 0;
+};
+
+const sendVenueCancellationNotice = async (booking, { reason, refundAmount, refundNote }) => {
+    if (!booking.userId) return;
+    const user = booking.userId.email ? booking.userId : await User.findById(booking.userId).select('email first_name');
+    const refundText = refundAmount > 0 ? ` You'll get a full refund of ₹${refundAmount}.` : '';
+    await createNotification({
+        recipient: user?._id || booking.userId,
+        type: 'BOOKING',
+        message: `${booking.turfName} cancelled your booking on ${booking.date}.${reason ? ` Reason: ${reason}.` : ''}${refundText}`,
+        link: '/bookings'
+    });
+    if (user && user.email) {
+        try {
+            sendBookingCancellation({
+                email: user.email,
+                name: user.first_name || booking.user || 'there',
+                venueName: booking.turfName,
+                date: booking.date,
+                timeSlot: booking.timeSlot,
+                reason,
+                refundAmount,
+                refundNote
+            });
+        } catch (mailErr) {
+            console.error('Cancellation email failed:', mailErr.message);
+        }
+    }
+};
+
+// A paid online booking cancelled by the venue: the player always gets everything back
+const cancelPaidBookingByVenue = async (existing, { status, reason, by }) => {
+    const amount = priceOf(existing);
+    const claimed = await Booking.findOneAndUpdate(
+        { _id: existing._id, status: existing.status, isCheckedIn: { $ne: true } },
+        {
+            $set: {
+                status: 'Refund Pending',
+                color: STATUS_COLORS['Refund Pending'],
+                cancelledAt: new Date(),
+                cancelledBy: by,
+                cancelReason: reason || undefined,
+                refundAmount: amount,
+                adminCommission: 0,
+                partnerShare: 0
+            }
+        },
+        { returnDocument: 'after' }
+    );
+    if (!claimed) return { changed: true };
+
+    const refund = await refundPayment({
+        paymentId: claimed.paymentId,
+        amount,
+        notes: { bookingId: String(claimed._id), reason: `Cancelled by ${by === 'admin' ? 'TurfX' : 'venue'}` }
+    });
+    const booking = await Booking.findByIdAndUpdate(
+        claimed._id,
+        refund.ok
+            ? { $set: { status, color: STATUS_COLORS[status], refundId: refund.id || undefined, refundStatus: refund.status } }
+            : { $set: { refundStatus: 'failed' } },
+        { returnDocument: 'after' }
+    ).populate('userId', 'email first_name');
+
+    const { BOOKING_XP } = require('./paymentController');
+    await addXP(claimed.userId, -BOOKING_XP, 'totalBookings', -1);
+
+    const refundNote = refund.ok ? AUTO_REFUND_NOTE : MANUAL_REFUND_NOTE;
+    await sendVenueCancellationNotice(booking, { reason, refundAmount: amount, refundNote });
+    return { booking, refunded: refund.ok, amount };
+};
+
 // @route   PATCH /api/bookings/:id
-// @desc    Update booking status (Confirm/Approve/Reject)
-// @access  Public
+// @desc    Partner/admin changes a booking's status. Cancelling a paid online booking refunds it in full.
+// @access  Partner (own venues) / Admin
 exports.updateBookingStatus = async (req, res) => {
     try {
         const { status } = req.body;
+        const reason = String(req.body.reason || '').trim().slice(0, 200);
         if (!BOOKING_STATUSES.includes(status)) {
             return res.status(400).json({ success: false, message: `Status must be one of ${BOOKING_STATUSES.join(', ')}` });
         }
@@ -180,13 +268,20 @@ exports.updateBookingStatus = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Booking not found' });
         }
 
-        if (req.user.role === 'partner') {
+        const admin = String(req.user.role).toLowerCase() === 'admin';
+        if (!admin) {
             const owned = await Venue.exists({ name: existing.turfName, owner: req.user.id });
             if (!owned) {
                 return res.status(403).json({ success: false, message: 'You can only manage bookings for your own venues' });
             }
-            if (!PARTNER_STATUSES.includes(status)) {
-                return res.status(400).json({ success: false, message: `Partners can set: ${PARTNER_STATUSES.join(', ')}` });
+            const allowed = PARTNER_TRANSITIONS[String(existing.status || '').toLowerCase()] || [];
+            if (!allowed.includes(status)) {
+                return res.status(400).json({
+                    success: false,
+                    message: allowed.length
+                        ? `A ${existing.status.toLowerCase()} booking can't be marked ${status.toLowerCase()}.`
+                        : `This booking is already ${String(existing.status).toLowerCase()}, so it can't be changed.`
+                });
             }
             // An online booking is only "Confirmed" once Razorpay has verified the payment
             if (status === 'Confirmed' && existing.orderId && !existing.paymentId) {
@@ -194,36 +289,46 @@ exports.updateBookingStatus = async (req, res) => {
             }
         }
 
+        const by = admin ? 'admin' : 'partner';
+        const cancelling = status === 'Cancelled' || status === 'Rejected';
+        const paidOnline = Boolean(existing.orderId && existing.paymentId);
+
+        if (cancelling && paidOnline && /^confirmed$/i.test(existing.status || '') && !existing.isCheckedIn) {
+            const result = await cancelPaidBookingByVenue(existing, { status, reason, by });
+            if (result.changed) {
+                return res.status(409).json({ success: false, message: 'This booking just changed. Please refresh and try again.' });
+            }
+            return res.status(200).json({
+                success: true,
+                message: result.refunded
+                    ? `Booking cancelled. ₹${result.amount} is being refunded to the player.`
+                    : `Booking cancelled. The ₹${result.amount} refund couldn't start automatically, so it's marked "Refund pending" for the team.`,
+                data: result.booking
+            });
+        }
+
         existing.status = status;
         existing.color = STATUS_COLORS[status] || existing.color;
+        if (cancelling) {
+            existing.cancelledAt = new Date();
+            existing.cancelledBy = by;
+            if (reason) existing.cancelReason = reason;
+        }
         await existing.save();
         const booking = await existing.populate('userId', 'email first_name');
 
-        if (booking && status === 'Cancelled' && booking.userId?.email) {
-            try {
-                sendBookingCancellation({
-                    email: booking.userId.email,
-                    name: booking.userId.first_name || booking.user || 'Champion',
-                    venueName: booking.turfName,
-                    date: booking.date,
-                    timeSlot: booking.timeSlot
-                });
-            } catch (mailErr) {
-                console.error("Cancellation email failed:", mailErr);
-            }
-        }
-
-        // Notify user of status change
-        if (booking.userId && booking.userId._id) {
+        if (cancelling) {
+            await sendVenueCancellationNotice(booking, { reason, refundAmount: 0 });
+        } else if (booking.userId && booking.userId._id) {
             await createNotification({
                 recipient: booking.userId._id,
                 type: 'BOOKING',
-                message: `Your booking for ${booking.turfName} is now ${status}`,
+                message: `Your booking at ${booking.turfName} on ${booking.date} is now ${status.toLowerCase()}.`,
                 link: '/bookings'
             });
         }
 
-        res.status(200).json({ success: true, data: booking });
+        res.status(200).json({ success: true, message: `Booking marked ${status.toLowerCase()}.`, data: booking });
     } catch (error) {
         console.error("Update Status Error:", error);
         res.status(500).json({ success: false, message: 'Server Error' });
@@ -231,89 +336,108 @@ exports.updateBookingStatus = async (req, res) => {
 };
 
 // @route   PATCH /api/bookings/:id/check-in
-// @desc    Verify QR code and check-in user
-// @access  Partner/Admin
+// @desc    Check a player in at the gate (QR code or the last 15 characters of the booking ID)
+// @access  Partner (own venues) / Admin
+// Only works on the day: from CHECKIN_OPENS_MINUTES before the slot until the slot ends.
 exports.verifyCheckIn = async (req, res) => {
     try {
-        let bookingId = req.params.id;
+        let bookingId = String(req.params.id || '').trim();
 
-        // Support for 15-digit manual ID check-in
         if (bookingId.length === 15) {
-            console.log("Attempting 15-digit lookup for:", bookingId);
-            const allBookings = await Booking.find({ status: { $in: ['Confirmed', 'Pending'] } });
-            const matchingBooking = allBookings.find(b => b._id.toString().toUpperCase().endsWith(bookingId.toUpperCase()));
-            
-            if (!matchingBooking) {
-                console.log("No match found for 15-digit ID");
-                return res.status(404).json({ success: false, message: 'Invalid 15-digit Pass ID. Reference not found.' });
+            // Manual pass code: the last 15 characters of the booking ID, searched within the partner's venues
+            const scope = {};
+            if (String(req.user.role).toLowerCase() === 'partner') {
+                const names = (await Venue.find({ owner: req.user.id }).select('name').lean()).map((v) => v.name);
+                scope.turfName = { $in: names };
             }
-            bookingId = matchingBooking._id;
-            console.log("Match found! Resolved to:", bookingId);
+            const candidates = await Booking.find({ ...scope, status: { $in: ['Confirmed', 'Completed'] } }).select('_id').lean();
+            const match = candidates.find((b) => String(b._id).toUpperCase().endsWith(bookingId.toUpperCase()));
+            if (!match) {
+                return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'No booking matches that pass code at your venues.' });
+            }
+            bookingId = match._id;
         } else if (!mongoose.Types.ObjectId.isValid(bookingId)) {
-            return res.status(400).json({ 
-                success: false, 
-                message: 'Invalid Matrix Format. Pass ID must be 15 or 24 characters.' 
-            });
+            return res.status(400).json({ success: false, code: 'BAD_CODE', message: "That isn't a TurfX pass. Pass codes are 15 characters long." });
         }
 
         const booking = await Booking.findById(bookingId).populate('userId', 'first_name last_name');
-        
         if (!booking) {
-            return res.status(404).json({ success: false, message: 'Invalid Match ID. Reference not found in tactical ledger.' });
+            return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'No booking found for this pass.' });
         }
 
-        // Security: Ensure the partner owns the venue being checked into
-        if (req.user.role === 'partner') {
-            const venue = await Venue.findOne({ name: booking.turfName, owner: req.user.id });
+        if (String(req.user.role).toLowerCase() === 'partner') {
+            const venue = await Venue.exists({ name: booking.turfName, owner: req.user.id });
             if (!venue) {
-                return res.status(403).json({ success: false, message: 'Unauthorized. You do not have clearance for this Arena.' });
+                return res.status(403).json({ success: false, code: 'WRONG_VENUE', message: `This pass is for ${booking.turfName}, which isn't one of your venues.` });
             }
         }
 
         if (booking.isCheckedIn) {
-            return res.status(400).json({ 
-                success: false, 
-                message: `Already Cleared! Athlete was checked in at ${new Date(booking.checkInTime).toLocaleTimeString()}.` 
+            return res.status(400).json({
+                success: false,
+                code: 'ALREADY_IN',
+                message: `Already checked in at ${formatVenueTime(new Date(booking.checkInTime))}.`,
+                data: booking
             });
         }
 
         if (booking.status !== 'Confirmed') {
-            return res.status(400).json({ 
-                success: false, 
-                message: `Clearance Denied. Match status is currently: ${booking.status.toUpperCase()}.` 
+            return res.status(400).json({
+                success: false,
+                code: 'NOT_CONFIRMED',
+                message: `This booking can't be used: it is ${String(booking.status).toLowerCase()}.`,
+                data: booking
             });
         }
 
-        // Mark as Checked-In
-        booking.isCheckedIn = true;
-        booking.checkInTime = new Date();
-        booking.status = 'Completed'; // Auto-complete on check-in
-        booking.color = 'bg-blue-500';
-        await booking.save();
-
-        // Reward for Attendance
-        if (booking.userId) {
-            await addXP(booking.userId._id, 25, 'totalBookings'); // Reward for actually showing up
+        const start = bookingSlotStart(booking);
+        if (start) {
+            const now = Date.now();
+            const opens = start.getTime() - CHECKIN_OPENS_MINUTES * 60 * 1000;
+            const ends = start.getTime() + SLOT_MINUTES * 60 * 1000;
+            if (now < opens) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'TOO_EARLY',
+                    message: `Too early. This booking is for ${booking.date} at ${formatVenueTime(start)}; check-in opens ${CHECKIN_OPENS_MINUTES} minutes before.`,
+                    data: booking
+                });
+            }
+            if (now > ends) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'ENDED',
+                    message: `This slot (${booking.date}, ${formatVenueTime(start)}) has already ended.`,
+                    data: booking
+                });
+            }
         }
 
-        // Notify user of successful entry
-        if (booking.userId) {
+        // Atomic, so two scans at once can't both check in (or both award XP)
+        const updated = await Booking.findOneAndUpdate(
+            { _id: booking._id, status: 'Confirmed', isCheckedIn: { $ne: true } },
+            { $set: { isCheckedIn: true, checkInTime: new Date(), status: 'Completed', color: STATUS_COLORS.Completed } },
+            { returnDocument: 'after' }
+        ).populate('userId', 'first_name last_name');
+        if (!updated) {
+            return res.status(409).json({ success: false, code: 'ALREADY_IN', message: 'This pass was just checked in.' });
+        }
+
+        if (updated.userId) {
+            // XP for actually turning up (the booking itself was already counted when it was paid)
+            await addXP(updated.userId._id, 25);
             await createNotification({
-                recipient: booking.userId._id,
+                recipient: updated.userId._id,
                 type: 'SYSTEM',
-                message: `Arena Entry Confirmed: Welcome to ${booking.turfName}! Your match has officially started.`,
+                message: `You're checked in at ${updated.turfName}. Have a great game!`,
                 link: '/bookings'
             });
         }
 
-        res.status(200).json({ 
-            success: true, 
-            message: 'Clearance Confirmed. Athlete is cleared for kick-off!',
-            data: booking 
-        });
+        res.status(200).json({ success: true, message: 'Checked in. Enjoy the game!', data: updated });
     } catch (error) {
         console.error("Check-in Error:", error);
-        res.status(500).json({ success: false, message: 'Tactical Error: Failed to process entry clearance.' });
+        res.status(500).json({ success: false, message: 'Something went wrong while checking in. Please try again.' });
     }
 };
 
@@ -418,28 +542,27 @@ exports.cancelMyBooking = async (req, res) => {
         );
         if (!claimed) return changed();
 
-        const { getRazorpay, BOOKING_XP } = require('./paymentController');
+        const { BOOKING_XP } = require('./paymentController');
 
         let result = claimed;
         let refundNote;
         if (check.refundAmount > 0) {
-            try {
-                const refund = await getRazorpay().payments.refund(claimed.paymentId, {
-                    amount: Math.round(check.refundAmount * 100), // paise
-                    speed: 'normal',
-                    notes: { bookingId: String(claimed._id), reason: 'Cancelled by player' }
-                });
+            const refund = await refundPayment({
+                paymentId: claimed.paymentId,
+                amount: check.refundAmount,
+                notes: { bookingId: String(claimed._id), reason: 'Cancelled by player' }
+            });
+            if (refund.ok) {
                 result = await Booking.findByIdAndUpdate(
                     claimed._id,
-                    { $set: { status: 'Cancelled', color: STATUS_COLORS.Cancelled, refundId: refund.id, refundStatus: refund.status || 'pending' } },
+                    { $set: { status: 'Cancelled', color: STATUS_COLORS.Cancelled, refundId: refund.id, refundStatus: refund.status } },
                     { returnDocument: 'after' }
                 );
-                refundNote = 'Refunds usually reach your account in 5-7 working days.';
-            } catch (refundErr) {
+                refundNote = AUTO_REFUND_NOTE;
+            } else {
                 // Stays "Refund Pending" so the team can finish it by hand
-                console.error('[REFUND] Razorpay refund failed for booking', String(claimed._id), (refundErr && refundErr.error && refundErr.error.description) || refundErr.message);
                 result = await Booking.findByIdAndUpdate(claimed._id, { $set: { refundStatus: 'failed' } }, { returnDocument: 'after' });
-                refundNote = "We couldn't start the refund automatically, so our team will process it by hand within 2 working days.";
+                refundNote = MANUAL_REFUND_NOTE;
             }
         } else {
             refundNote = 'No refund is due for this booking.';

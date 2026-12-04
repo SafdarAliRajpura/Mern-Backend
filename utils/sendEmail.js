@@ -348,73 +348,64 @@ const sendInquiryReplyEmail = ({ email, name, subject, originalMessage, replyMes
 };
 
 /**
- * Send Booking Cancellation
+ * The venue (or admin) cancelled a booking; says why and what is refunded
  */
-const sendBookingCancellation = ({ email, name, venueName, date, timeSlot }) => {
+const sendBookingCancellation = ({ email, name, venueName, date, timeSlot, reason, refundAmount, refundNote }) => {
+    const refundLine = Number(refundAmount) > 0
+        ? `<p style="font-size: 16px; font-weight: 800; color: #39ff14; margin: 0;">Full refund: ₹${refundAmount}</p>
+                    <p style="font-size: 13px; color: #94a3b8; line-height: 1.6;">${refundNote || ''}</p>`
+        : `<p style="font-size: 13px; color: #94a3b8; line-height: 1.6;">${refundNote || 'If you paid at the venue, please speak to the venue about getting your money back.'}</p>`;
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"Arena Pro Operations" <hbrajpura110@gmail.com>',
+        from: process.env.EMAIL_FROM || '"TurfX" <hbrajpura110@gmail.com>',
         to: email,
-        subject: 'URGENT: Session Status Modification 🏟️🚫',
+        subject: `Booking cancelled by the venue: ${venueName}, ${date}`,
+        text: `Hi ${name}, ${venueName} cancelled your booking on ${date} (${timeSlot}).${reason ? ` Reason: ${reason}.` : ''} ${Number(refundAmount) > 0 ? `You'll get a full refund of ₹${refundAmount}. ${refundNote || ''}` : (refundNote || '')}`,
         html: `
-            <div style="font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 40px auto; background-color: #0c0e14; border-radius: 40px; overflow: hidden; border: 1px solid rgba(239, 68, 68, 0.3); box-shadow: 0 40px 100px rgba(0,0,0,0.5);">
-                <!-- Animated-feel Header -->
-                <div style="background: linear-gradient(180deg, #7f1d1d 0%, #0c0e14 100%); padding: 80px 40px; text-align: center; border-bottom: 1px solid rgba(255,255,255,0.05);">
-                    <div style="width: 80px; height: 80px; line-height: 80px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.4); border-radius: 24px; margin: 0 auto 30px; font-size: 32px;">
-                        🚫
-                    </div>
-                    <h1 style="margin: 0; font-size: 28px; font-weight: 900; letter-spacing: -0.05em; color: #ffffff; text-transform: uppercase; font-style: italic;">Deployment <span style="color: #ef4444;">Voided</span></h1>
-                    <p style="margin: 10px 0 0; font-size: 11px; font-weight: 800; letter-spacing: 0.4em; color: rgba(239, 68, 68, 0.8); text-transform: uppercase;">Operational Update</p>
+            <div style="font-family: 'Segoe UI', system-ui, sans-serif; max-width: 560px; margin: auto; background-color: #0f172a; border-radius: 24px; border: 1px solid #1e293b; color: #f8fafc; overflow: hidden;">
+                <div style="padding: 36px 40px 10px;">
+                    <h1 style="margin: 0; font-size: 22px; font-weight: 900; color: #ffffff;">The venue cancelled your booking</h1>
+                    <p style="font-size: 15px; color: #cbd5e1; line-height: 1.6;">Hi <strong>${name}</strong>, sorry about this. <strong>${venueName}</strong> had to cancel this booking:</p>
                 </div>
-
-                <div style="padding: 50px 50px 60px;">
-                    <p style="font-size: 16px; color: #a0aec0; line-height: 1.8; margin: 0 0 40px; text-align: center;">
-                        Hello <strong style="color: #ffffff;">${name}</strong>, please be advised that your upcoming session at <strong style="color: #ffffff;">${venueName}</strong> has been decommissioned by the venue partner.
-                    </p>
-                    
-                    <!-- Intelligence Card -->
-                    <div style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); border-radius: 30px; padding: 35px; margin-bottom: 45px;">
-                        <table style="width: 100%; border-collapse: collapse;">
-                            <tr>
-                                <td style="padding-bottom: 25px; border-bottom: 1px solid rgba(255,255,255,0.05);">
-                                    <p style="margin: 0; font-size: 10px; font-weight: 800; color: #4a5568; text-transform: uppercase; letter-spacing: 0.15em; margin-bottom: 4px;">Assigned Venue</p>
-                                    <p style="margin: 0; font-size: 15px; font-weight: 700; color: #ffffff;">${venueName}</p>
-                                </td>
-                            </tr>
-                            <tr>
-                                <td style="padding: 25px 0; border-bottom: 1px solid rgba(255,255,255,0.05);">
-                                    <p style="margin: 0; font-size: 10px; font-weight: 800; color: #4a5568; text-transform: uppercase; letter-spacing: 0.15em; margin-bottom: 4px;">Scheduled Date</p>
-                                    <p style="margin: 0; font-size: 15px; font-weight: 700; color: #ffffff;">${date}</p>
-                                </td>
-                            </tr>
-                            <tr>
-                                <td style="padding-top: 25px;">
-                                    <p style="margin: 0; font-size: 10px; font-weight: 800; color: #4a5568; text-transform: uppercase; letter-spacing: 0.15em; margin-bottom: 4px;">Time Block</p>
-                                    <p style="margin: 0; font-size: 16px; font-weight: 900; color: #ef4444; font-style: italic;">${timeSlot}</p>
-                                </td>
-                            </tr>
-                        </table>
-                    </div>
-
-                    <p style="text-align: center; font-size: 13px; color: #4a5568; margin-bottom: 40px; line-height: 1.6;">
-                        This reservation has been successfully voided in our systems. Any transactional credits will be processed in accordance with the Arena Pro Service Agreement.
-                    </p>
-                    
-                    <a href="http://localhost:3000/venues" style="display: block; text-align: center; background: #ffffff; color: #000000; padding: 22px; border-radius: 18px; text-decoration: none; font-weight: 900; text-transform: uppercase; letter-spacing: 0.1em; font-size: 13px; transition: all 0.3s ease;">
-                        Re-deploy Session
-                    </a>
+                <div style="margin: 0 40px; padding: 20px; background: rgba(255,255,255,0.04); border: 1px solid #1e293b; border-radius: 16px; font-size: 14px; color: #e2e8f0; line-height: 1.8;">
+                    <strong>${venueName}</strong><br />${date}<br />${timeSlot}${reason ? `<br /><span style="color:#94a3b8">Reason: ${reason}</span>` : ''}
                 </div>
-
-                <div style="background-color: #000000; padding: 40px; text-align: center; border-top: 1px solid rgba(255,255,255,0.03);">
-                    <p style="margin: 0; font-size: 10px; color: #2d3748; letter-spacing: 0.3em; font-weight: 900; text-transform: uppercase;">
-                        Arena Pro Intelligence • Session Management
-                    </p>
+                <div style="padding: 24px 40px 36px;">
+                    ${refundLine}
                 </div>
             </div>
         `
     };
-    transporter.sendMail(mailOptions, (error, info) => {
-        if (error) console.log('Error sending booking cancellation email:', error);
-        else console.log('Booking cancellation email sent:', info.response);
+    transporter.sendMail(mailOptions, (error) => {
+        if (error) console.log('Error sending venue cancellation email:', error.message);
+    });
+};
+
+/**
+ * A tournament the team entered was cancelled by its organiser
+ */
+const sendTournamentCancelledEmail = ({ email, name, tournamentName, teamName, reason, refundAmount, refundNote }) => {
+    const mailOptions = {
+        from: process.env.EMAIL_FROM || '"TurfX" <hbrajpura110@gmail.com>',
+        to: email,
+        subject: `Tournament cancelled: ${tournamentName}`,
+        text: `Hi ${name}, ${tournamentName} has been cancelled by the organiser.${reason ? ` Reason: ${reason}.` : ''} ${Number(refundAmount) > 0 ? `Your entry fee of ₹${refundAmount} for ${teamName} is being refunded. ${refundNote || ''}` : ''}`,
+        html: `
+            <div style="font-family: 'Segoe UI', system-ui, sans-serif; max-width: 560px; margin: auto; background-color: #0f172a; border-radius: 24px; border: 1px solid #1e293b; color: #f8fafc; overflow: hidden;">
+                <div style="padding: 36px 40px 10px;">
+                    <h1 style="margin: 0; font-size: 22px; font-weight: 900; color: #ffffff;">${tournamentName} has been cancelled</h1>
+                    <p style="font-size: 15px; color: #cbd5e1; line-height: 1.6;">Hi <strong>${name}</strong>, the organiser has cancelled this tournament, so <strong>${teamName}</strong>'s place is cancelled too.${reason ? ` Their reason: ${reason}.` : ''}</p>
+                </div>
+                <div style="padding: 10px 40px 36px;">
+                    ${Number(refundAmount) > 0
+                        ? `<p style="font-size: 16px; font-weight: 800; color: #39ff14; margin: 0;">Entry fee refund: ₹${refundAmount}</p>
+                    <p style="font-size: 13px; color: #94a3b8; line-height: 1.6;">${refundNote || ''}</p>`
+                        : '<p style="font-size: 13px; color: #94a3b8; line-height: 1.6;">This was a free entry, so there is nothing to refund.</p>'}
+                </div>
+            </div>
+        `
+    };
+    transporter.sendMail(mailOptions, (error) => {
+        if (error) console.log('Error sending tournament cancellation email:', error.message);
     });
 };
 
@@ -540,6 +531,7 @@ module.exports = {
     sendPasswordChangeAlert,
     sendBookingConfirmation,
     sendBookingCancellation,
+    sendTournamentCancelledEmail,
     sendTournamentRegistrationEmail,
     sendInquiryReplyEmail,
     sendEventJoinNotification

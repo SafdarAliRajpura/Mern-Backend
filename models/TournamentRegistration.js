@@ -35,12 +35,16 @@ const TournamentRegistrationSchema = new mongoose.Schema({
     status: {
         type: String,
         // Pending = awaiting entry-fee payment (held for PENDING_HOLD_MINUTES), Expired = abandoned checkout
-        enum: ['Pending', 'Confirmed', 'Rejected', 'Expired', 'Refund Pending', 'Refunded'],
+        // Cancelled = the tournament was cancelled (free entries and unfinished checkouts)
+        enum: ['Pending', 'Confirmed', 'Rejected', 'Expired', 'Cancelled', 'Refund Pending', 'Refunded'],
         default: 'Pending'
     },
     amount: { type: Number, default: 0 },
     orderId: { type: String },
     paymentId: { type: String },
+    refundAmount: { type: Number },
+    refundId: { type: String },
+    refundStatus: { type: String },
     registeredAt: {
         type: Date,
         default: Date.now

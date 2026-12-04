@@ -17,6 +17,10 @@ const VENUE_UTC_OFFSET_MINUTES = Number.isFinite(Number(process.env.VENUE_UTC_OF
 // Cancellation policy for players: a full refund up to this many hours before the slot,
 // after that this share of the price is kept as a late-cancellation fee.
 const FULL_REFUND_HOURS = 24;
+
+// Every slot is one hour. Players can check in from this many minutes before it starts.
+const SLOT_MINUTES = 60;
+const CHECKIN_OPENS_MINUTES = Number(process.env.CHECKIN_OPENS_MINUTES) || 60;
 const LATE_CANCEL_FEE_PERCENT = 50;
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -82,6 +86,50 @@ const bookingSlotStart = (booking) => {
     const t = parseTimeSlot(booking && booking.timeSlot);
     if (!t) return null;
     return slotStartInstant(parseBookingDate(booking.date), parseTimeToMinutes(t.time));
+};
+
+// "08:00 PM" for an instant, in venue time
+const formatVenueTime = (date) => {
+    const d = new Date(date.getTime() + VENUE_UTC_OFFSET_MINUTES * 60 * 1000);
+    let h = d.getUTCHours();
+    const m = String(d.getUTCMinutes()).padStart(2, '0');
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return `${String(h).padStart(2, '0')}:${m} ${ampm}`;
+};
+
+// TurfX's cut of online bookings (bookings paid at the venue carry no commission)
+const COMMISSION_RATE = () => (Number(process.env.COMMISSION_RATE) || 10) / 100;
+
+const bookingPrice = (b) => {
+    const n = parseFloat(String((b && b.price) || '').replace(/[^0-9.]/g, ''));
+    return Number.isFinite(n) ? n : 0;
+};
+const isActiveBooking = (b) => /^(confirmed|completed)$/i.test((b && b.status) || '');
+
+// What a booking is worth: gross = money kept from the player, net = the venue's share of it,
+// platform = TurfX's commission. Cancelled bookings only count the late-cancel fee that was kept.
+const bookingMoney = (b) => {
+    const price = bookingPrice(b);
+    const online = Boolean(b.orderId);
+    if (isActiveBooking(b)) {
+        if (!online) return { gross: price, net: price, platform: 0 };
+        const platform = Number(b.adminCommission) > 0 ? Number(b.adminCommission) : Math.round(price * COMMISSION_RATE() * 100) / 100;
+        const net = Number(b.partnerShare) > 0 ? Number(b.partnerShare) : price - platform;
+        return { gross: price, net, platform };
+    }
+    if (/^cancelled$/i.test(b.status || '') && online && b.paymentId && Number(b.refundAmount) < price) {
+        const kept = Math.max(0, price - (Number(b.refundAmount) || 0));
+        return { gross: kept, net: Number(b.partnerShare) || 0, platform: Number(b.adminCommission) || 0 };
+    }
+    return { gross: 0, net: 0, platform: 0 };
+};
+
+// A confirmed booking whose slot has ended without the player checking in
+const isNoShow = (booking, now = Date.now()) => {
+    if (!booking || booking.isCheckedIn || !/^confirmed$/i.test(booking.status || '')) return false;
+    const start = bookingSlotStart(booking);
+    return Boolean(start) && start.getTime() + SLOT_MINUTES * 60 * 1000 < now;
 };
 
 /**
@@ -192,6 +240,15 @@ module.exports = {
     PEAK_END_HOUR,
     FULL_REFUND_HOURS,
     LATE_CANCEL_FEE_PERCENT,
+    SLOT_MINUTES,
+    CHECKIN_OPENS_MINUTES,
+    formatVenueTime,
+    isNoShow,
+    COMMISSION_RATE,
+    bookingPrice,
+    isActiveBooking,
+    bookingMoney,
+    parseBookingDate,
     quoteSlot,
     cancellationQuote,
     bookingSlotStart,

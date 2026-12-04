@@ -7,6 +7,7 @@ const {
     createTournament, 
     updateTournament, 
     deleteTournament,
+    cancelTournament,
     registerTournament,
     getTournamentRegistrations,
     getMyRegistrations,
@@ -34,5 +35,6 @@ router.get('/:id/registrations', validateIdParam(), protect, authorize('partner'
 router.post('/', protect, authorize('partner', 'admin'), createTournament);
 router.patch('/:id', validateIdParam(), protect, authorize('partner', 'admin'), updateTournament);
 router.delete('/:id', validateIdParam(), protect, authorize('partner', 'admin'), deleteTournament);
+router.post('/:id/cancel', validateIdParam(), protect, authorize('partner', 'admin'), cancelTournament);
 
 module.exports = router;

@@ -55,6 +55,15 @@ const resolveIncomingImages = (venue, incoming) => {
     return out;
 };
 
+// Bookings and tournaments refer to a venue by its name, so names must be unique (ignoring case)
+const nameTaken = async (name, exceptId) => {
+    const clean = String(name || '').trim();
+    if (!clean) return false;
+    const q = { name: { $regex: new RegExp(`^\\s*${escapeRegex(clean)}\\s*$`, 'i') } };
+    if (exceptId) q._id = { $ne: exceptId };
+    return Boolean(await Venue.exists(q));
+};
+
 const validateVenuePayload = (data) => {
     if (data.price !== undefined && !(Number(data.price) > 0)) return 'Price must be a positive number';
     for (const key of ['weekendPrice', 'peakHourPrice']) {
@@ -148,6 +157,11 @@ exports.createVenue = async (req, res) => {
         const validationError = validateVenuePayload(data);
         if (validationError) return res.status(400).json({ success: false, message: validationError });
 
+        if (typeof data.name === 'string') data.name = data.name.trim();
+        if (await nameTaken(data.name)) {
+            return res.status(400).json({ success: false, message: `A venue called "${data.name}" already exists. Please choose a different name.` });
+        }
+
         data.owner = req.user.id;
         // Partner listings go live only after an admin reviews them
         data.status = isAdmin(req.user) ? 'Active' : 'Pending';
@@ -207,8 +221,26 @@ exports.updateVenueStatus = async (req, res) => {
         const validationError = validateVenuePayload(updates);
         if (validationError) return res.status(400).json({ success: false, message: validationError });
 
+        const oldName = venue.name;
+        if (typeof updates.name === 'string') updates.name = updates.name.trim();
+        const renamed = typeof updates.name === 'string' && updates.name && updates.name !== oldName;
+        if (renamed && await nameTaken(updates.name, venue._id)) {
+            return res.status(400).json({ success: false, message: `A venue called "${updates.name}" already exists. Please choose a different name.` });
+        }
+
         venue.set(updates);
         await venue.save();
+
+        // Bookings and tournaments point at the venue by name: carry them over to the new name
+        if (renamed) {
+            const Booking = require('../models/Booking');
+            const Tournament = require('../models/Tournament');
+            const [b, t] = await Promise.all([
+                Booking.updateMany({ turfName: oldName }, { $set: { turfName: venue.name } }),
+                Tournament.updateMany({ owner: venue.owner, location: oldName }, { $set: { location: venue.name } })
+            ]);
+            console.log(`[VENUE] Renamed "${oldName}" -> "${venue.name}": ${b.modifiedCount} bookings, ${t.modifiedCount} tournaments moved`);
+        }
 
         res.status(200).json({ success: true, data: serializeVenue(req, venue) });
     } catch (error) {

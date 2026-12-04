@@ -3,7 +3,8 @@ const crypto = require('crypto');
 const Tournament = require('../models/Tournament');
 const TournamentRegistration = require('../models/TournamentRegistration');
 const { notifyAdmins, createNotification } = require('./notificationController');
-const { sendTournamentRegistrationEmail } = require('../utils/sendEmail');
+const { sendTournamentRegistrationEmail, sendTournamentCancelledEmail } = require('../utils/sendEmail');
+const { refundPayment, AUTO_REFUND_NOTE, MANUAL_REFUND_NOTE } = require('../utils/refunds');
 const { pick } = require('../utils/validation');
 const { exposeImage, isDataUri, sendStoredImage } = require('../utils/media');
 const { PENDING_HOLD_MINUTES } = require('../utils/bookingRules');
@@ -34,10 +35,11 @@ const registrationState = (t) => {
     const slotsLeft = Math.max(0, Number(t.totalSlots || 0) - Number(t.registeredTeams || 0));
 
     let computedStatus = t.status || 'Upcoming';
-    if (eventEnd && eventEnd.getTime() < now) computedStatus = 'Completed';
+    if (computedStatus !== 'Cancelled' && eventEnd && eventEnd.getTime() < now) computedStatus = 'Completed';
 
     let closedReason = null;
-    if (computedStatus === 'Completed') closedReason = 'This tournament has already taken place.';
+    if (computedStatus === 'Cancelled') closedReason = 'This tournament has been cancelled by the organiser.';
+    else if (computedStatus === 'Completed') closedReason = 'This tournament has already taken place.';
     else if (computedStatus === 'Ongoing') closedReason = 'This tournament is already underway.';
     else if (deadline && deadline.getTime() < now) closedReason = 'Registration deadline has passed.';
     else if (slotsLeft <= 0) closedReason = 'All team slots are filled.';
@@ -229,6 +231,16 @@ exports.verifyTournamentPayment = async (req, res) => {
 
         registration.paymentId = razorpay_payment_id;
 
+        // Cancelled while the player was paying: give the money straight back
+        if (tournament.status === 'Cancelled') {
+            registration.status = 'Refund Pending';
+            registration.refundAmount = registration.amount;
+            await registration.save();
+            const refund = await refundPayment({ paymentId: razorpay_payment_id, amount: registration.amount, notes: { registrationId: String(registration._id), reason: 'Tournament cancelled' } });
+            if (refund.ok) await TournamentRegistration.updateOne({ _id: registration._id }, { $set: { status: 'Refunded', refundId: refund.id, refundStatus: refund.status } });
+            return res.status(409).json({ success: false, message: `This tournament was cancelled by the organiser while you were paying. Your entry fee is being refunded. ${refund.ok ? AUTO_REFUND_NOTE : MANUAL_REFUND_NOTE}` });
+        }
+
         // The hold may have expired and the event filled up in the meantime
         if (Number(tournament.registeredTeams || 0) >= Number(tournament.totalSlots || 0)) {
             registration.status = 'Refund Pending';
@@ -369,7 +381,13 @@ exports.updateTournament = async (req, res) => {
             return res.status(403).json({ success: false, message: 'You can only edit your own tournaments' });
         }
 
+        if (tournament.status === 'Cancelled') {
+            return res.status(400).json({ success: false, message: 'This tournament is cancelled, so it can no longer be edited.' });
+        }
         const updates = pick(req.body, EDITABLE_FIELDS);
+        if (updates.status === 'Cancelled') {
+            return res.status(400).json({ success: false, message: 'Use "Cancel tournament" so that teams who paid are refunded.' });
+        }
         // The client may echo back the image URL we generated; keep the stored image in that case
         if (typeof updates.image === 'string' && updates.image.includes(`/api/tournaments/${tournament._id}/image`)) {
             delete updates.image;
@@ -391,7 +409,8 @@ exports.updateTournament = async (req, res) => {
 };
 
 // @route   DELETE /api/tournaments/:id
-// @access  Partner (own tournaments) / Admin
+// @access  Private (Owner Partner/Admin)
+// Only for tournaments nobody has entered yet. Once teams are in, cancel it instead so they're refunded.
 exports.deleteTournament = async (req, res) => {
     try {
         const tournament = await Tournament.findById(req.params.id);
@@ -401,10 +420,127 @@ exports.deleteTournament = async (req, res) => {
         if (!isAdmin(req.user) && !isOwner(tournament, req.user)) {
             return res.status(403).json({ success: false, message: 'You can only delete your own tournaments' });
         }
+
+        const entered = await TournamentRegistration.countDocuments({
+            tournamentId: tournament._id,
+            $or: [{ status: { $in: ['Confirmed', 'Refund Pending'] } }, freshPendingFilter()]
+        });
+        if (entered > 0 && tournament.status !== 'Cancelled') {
+            return res.status(400).json({
+                success: false,
+                code: 'HAS_TEAMS',
+                message: `${entered} team${entered === 1 ? ' has' : 's have'} already entered. Cancel the tournament instead, so their entry fees are refunded.`
+            });
+        }
+
+        // Abandoned checkouts only (or the history of a cancelled tournament's refunds is kept)
+        if (tournament.status !== 'Cancelled') {
+            await TournamentRegistration.deleteMany({ tournamentId: tournament._id, status: { $in: ['Pending', 'Expired'] } });
+        }
         await tournament.deleteOne();
         res.status(200).json({ success: true, data: {} });
     } catch (error) {
         console.error('Delete Tournament Error:', error);
+        res.status(500).json({ success: false, message: 'Server Error' });
+    }
+};
+
+// @route   POST /api/tournaments/:id/cancel
+// @desc    Cancel a tournament: every team that paid gets its entry fee back
+// @access  Private (Owner Partner/Admin)
+exports.cancelTournament = async (req, res) => {
+    try {
+        const reason = String(req.body?.reason || '').trim().slice(0, 200);
+        const tournament = await Tournament.findById(req.params.id);
+        if (!tournament) {
+            return res.status(404).json({ success: false, message: 'Tournament not found' });
+        }
+        if (!isAdmin(req.user) && !isOwner(tournament, req.user)) {
+            return res.status(403).json({ success: false, message: 'You can only cancel your own tournaments' });
+        }
+        if (tournament.status === 'Cancelled') {
+            return res.status(400).json({ success: false, message: 'This tournament is already cancelled.' });
+        }
+        if (registrationState(tournament).computedStatus === 'Completed') {
+            return res.status(400).json({ success: false, message: 'This tournament has already taken place, so it can no longer be cancelled.' });
+        }
+
+        // Claim it first, so two clicks can't refund anyone twice
+        const claimed = await Tournament.findOneAndUpdate(
+            { _id: tournament._id, status: { $ne: 'Cancelled' } },
+            { $set: { status: 'Cancelled', cancelledAt: new Date(), cancelReason: reason || undefined } },
+            { returnDocument: 'after' }
+        );
+        if (!claimed) return res.status(409).json({ success: false, message: 'This tournament was just cancelled.' });
+
+        // Unfinished checkouts simply stop
+        await TournamentRegistration.updateMany(
+            { tournamentId: tournament._id, status: 'Pending' },
+            { $set: { status: 'Cancelled' } }
+        );
+
+        const teams = await TournamentRegistration.find({ tournamentId: tournament._id, status: 'Confirmed' });
+        const summary = { teams: teams.length, refunded: 0, manual: 0, free: 0, amount: 0 };
+
+        for (const team of teams) {
+            const paid = Boolean(team.paymentId) && Number(team.amount) > 0;
+            const reg = await TournamentRegistration.findOneAndUpdate(
+                { _id: team._id, status: 'Confirmed' },
+                { $set: paid ? { status: 'Refund Pending', refundAmount: team.amount } : { status: 'Cancelled' } },
+                { returnDocument: 'after' }
+            );
+            if (!reg) continue;
+
+            let refundNote = '';
+            if (paid) {
+                const refund = await refundPayment({
+                    paymentId: reg.paymentId,
+                    amount: reg.amount,
+                    notes: { registrationId: String(reg._id), reason: 'Tournament cancelled' }
+                });
+                if (refund.ok) {
+                    await TournamentRegistration.updateOne({ _id: reg._id }, { $set: { status: 'Refunded', refundId: refund.id, refundStatus: refund.status } });
+                    summary.refunded++;
+                    refundNote = AUTO_REFUND_NOTE;
+                } else {
+                    await TournamentRegistration.updateOne({ _id: reg._id }, { $set: { refundStatus: 'failed' } });
+                    summary.manual++;
+                    refundNote = MANUAL_REFUND_NOTE;
+                }
+                summary.amount += Number(reg.amount);
+            } else {
+                summary.free++;
+            }
+
+            await createNotification({
+                recipient: reg.userId,
+                type: 'TOURNAMENT',
+                message: `${tournament.name} has been cancelled by the organiser.${paid ? ` Your ₹${reg.amount} entry fee is being refunded.` : ''}`,
+                link: '/bookings'
+            });
+            try {
+                sendTournamentCancelledEmail({
+                    email: reg.email,
+                    name: reg.captainName || 'there',
+                    tournamentName: tournament.name,
+                    teamName: reg.teamName,
+                    reason,
+                    refundAmount: paid ? reg.amount : 0,
+                    refundNote
+                });
+            } catch (mailErr) {
+                console.error('Tournament cancellation email failed:', mailErr.message);
+            }
+        }
+
+        const parts = [`${tournament.name} is cancelled.`];
+        if (summary.teams === 0) parts.push('No teams had entered yet.');
+        if (summary.refunded) parts.push(`${summary.refunded} team${summary.refunded === 1 ? '' : 's'} refunded.`);
+        if (summary.manual) parts.push(`${summary.manual} refund${summary.manual === 1 ? '' : 's'} couldn't start automatically and ${summary.manual === 1 ? 'is' : 'are'} marked "Refund pending" for the team.`);
+        if (summary.free) parts.push(`${summary.free} free entr${summary.free === 1 ? 'y' : 'ies'} cancelled.`);
+        res.status(200).json({ success: true, message: parts.join(' '), data: { tournament: serializeTournament(req, claimed), summary } });
+    } catch (error) {
+        console.error('Cancel Tournament Error:', error);
         res.status(500).json({ success: false, message: 'Server Error' });
     }
 };
