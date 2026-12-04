@@ -1,6 +1,11 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
+// A password reset signs out every session that was issued before it
+const issuedBeforePasswordChange = (decoded, user) =>
+  !!(user && user.passwordChangedAt && decoded.iat &&
+    decoded.iat < Math.floor(new Date(user.passwordChangedAt).getTime() / 1000));
+
 const protect = async (req, res, next) => {
   let token;
 
@@ -20,6 +25,10 @@ const protect = async (req, res, next) => {
 
       if (!req.user) {
         return res.status(401).json({ success: false, message: 'Not authorized, user not found' });
+      }
+
+      if (issuedBeforePasswordChange(decoded, req.user)) {
+        return res.status(401).json({ success: false, message: 'Your password was changed. Please log in again.' });
       }
 
       next();
@@ -64,6 +73,7 @@ const optionalAuth = async (req, res, next) => {
     try {
       const decoded = jwt.verify(header.split(' ')[1], process.env.JWT_SECRET);
       req.user = await User.findById(decoded.id).select('-password');
+      if (issuedBeforePasswordChange(decoded, req.user)) req.user = undefined;
     } catch (err) {
       req.user = undefined;
     }

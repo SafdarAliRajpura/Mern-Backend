@@ -8,6 +8,17 @@ const PENDING_HOLD_MINUTES = Number(process.env.PENDING_HOLD_MINUTES) || 15;
 const PEAK_START_HOUR = 18;
 const PEAK_END_HOUR = 22;
 
+// Slot times are local to the venues (India). Used to work out how long until a slot starts,
+// whatever timezone the server itself runs in.
+const VENUE_UTC_OFFSET_MINUTES = Number.isFinite(Number(process.env.VENUE_UTC_OFFSET_MINUTES))
+    ? Number(process.env.VENUE_UTC_OFFSET_MINUTES)
+    : 330;
+
+// Cancellation policy for players: a full refund up to this many hours before the slot,
+// after that this share of the price is kept as a late-cancellation fee.
+const FULL_REFUND_HOURS = 24;
+const LATE_CANCEL_FEE_PERCENT = 50;
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // "2026-12-20" -> { y, m, d } (no timezone shifting)
@@ -22,6 +33,15 @@ const parseIsoDate = (iso) => {
 
 // Booking.date is stored as "20 Dec 2026" (en-GB short) for backwards compatibility
 const formatBookingDate = ({ y, m, d }) => `${String(d).padStart(2, '0')} ${MONTHS[m - 1]} ${y}`;
+
+// "20 Dec 2026" -> { y, m, d }
+const parseBookingDate = (str) => {
+    const m = /^(\d{1,2}) ([A-Za-z]{3}) (\d{4})$/.exec(String(str || '').trim());
+    if (!m) return null;
+    const mo = MONTHS.findIndex(x => x.toLowerCase() === m[2].toLowerCase()) + 1;
+    if (!mo) return null;
+    return parseIsoDate(`${m[3]}-${String(mo).padStart(2, '0')}-${m[1].padStart(2, '0')}`);
+};
 
 // "08:00 PM" -> minutes since midnight ("12:00 AM" -> 0)
 const parseTimeToMinutes = (timeStr) => {
@@ -46,6 +66,40 @@ const findCourt = (venue, courtName, sport) => {
 const parseTimeSlot = (timeSlot) => {
     const m = /^(\d{1,2}:\d{2}\s*[AP]M)\s*\((.+?) \(/i.exec(String(timeSlot || ''));
     return m ? { time: m[1].toUpperCase(), courtName: m[2] } : null;
+};
+
+// When a slot starts, as a real instant (venue local time -> UTC).
+// "12:00 AM" is listed after 11 PM and means the end of the selected day.
+const slotStartInstant = (dateParts, startMinutes) => {
+    if (!dateParts || startMinutes === null || startMinutes === undefined) return null;
+    const dayShift = startMinutes === 0 ? 1 : 0;
+    const utc = Date.UTC(dateParts.y, dateParts.m - 1, dateParts.d + dayShift, Math.floor(startMinutes / 60), startMinutes % 60);
+    return new Date(utc - VENUE_UTC_OFFSET_MINUTES * 60 * 1000);
+};
+
+// Start of a stored booking's slot, or null if its date/time can't be read
+const bookingSlotStart = (booking) => {
+    const t = parseTimeSlot(booking && booking.timeSlot);
+    if (!t) return null;
+    return slotStartInstant(parseBookingDate(booking.date), parseTimeToMinutes(t.time));
+};
+
+/**
+ * What a player gets back if they cancel a paid booking now.
+ * returns { error } or { slotStart, hoursLeft, fullRefund, feePercent, paid, fee, refundAmount }
+ */
+const cancellationQuote = (booking, now = Date.now()) => {
+    const slotStart = bookingSlotStart(booking);
+    if (!slotStart) return { error: "We couldn't read this booking's date and time. Please contact the venue to cancel it." };
+    const msLeft = slotStart.getTime() - now;
+    if (msLeft <= 0) return { error: 'This slot has already started, so it can no longer be cancelled.' };
+
+    const paid = Math.max(0, Number(booking.price) || 0);
+    const hoursLeft = msLeft / 3600000;
+    const fullRefund = hoursLeft >= FULL_REFUND_HOURS;
+    const feePercent = fullRefund ? 0 : LATE_CANCEL_FEE_PERCENT;
+    const fee = Math.round(paid * feePercent) / 100; // rupees, to the paisa
+    return { slotStart, hoursLeft, fullRefund, feePercent, paid, fee, refundAmount: Math.round((paid - fee) * 100) / 100 };
 };
 
 // Same label format the booking UI has always used: "Court A (Football (5v5)) - ₹1000/hr"
@@ -111,10 +165,8 @@ const quoteSlot = ({ venue, courtName, sport, date, time }) => {
     const court = findCourt(venue, courtName, sport);
     if (!court) return { error: 'Selected court was not found at this venue.', status: 400 };
 
-    // Reject slots that have already started (server local time)
-    const slotStart = new Date(dateParts.y, dateParts.m - 1, dateParts.d, Math.floor(startMinutes / 60), startMinutes % 60);
-    // "12:00 AM" is listed after 11 PM in the UI and means the end of the selected day
-    if (startMinutes === 0) slotStart.setDate(slotStart.getDate() + 1);
+    // Reject slots that have already started (venue local time, whatever the server's timezone)
+    const slotStart = slotStartInstant(dateParts, startMinutes);
     if (slotStart.getTime() <= Date.now()) return { error: 'This time slot has already passed.', status: 400 };
 
     const { amount, isWeekend, isPeak } = computeHourlyRate(venue, court, dateParts, startMinutes);
@@ -138,7 +190,11 @@ module.exports = {
     PENDING_HOLD_MINUTES,
     PEAK_START_HOUR,
     PEAK_END_HOUR,
+    FULL_REFUND_HOURS,
+    LATE_CANCEL_FEE_PERCENT,
     quoteSlot,
+    cancellationQuote,
+    bookingSlotStart,
     slotConflictQuery,
     activeHoldFilter,
     parseTimeToMinutes,

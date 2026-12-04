@@ -1,10 +1,11 @@
 const mongoose = require('mongoose');
 const Booking = require('../models/Booking');
-const { sendBookingConfirmation, sendBookingCancellation } = require('../utils/sendEmail');
+const { sendBookingConfirmation, sendBookingCancellation, sendSelfCancellationEmail } = require('../utils/sendEmail');
+const User = require('../models/User');
 const { createNotification } = require('./notificationController');
 const { addXP } = require('./leaderboardController');
 const Venue = require('../models/Venue');
-const { activeHoldFilter, slotConflictQuery, parseTimeSlot } = require('../utils/bookingRules');
+const { activeHoldFilter, slotConflictQuery, parseTimeSlot, cancellationQuote, FULL_REFUND_HOURS, LATE_CANCEL_FEE_PERCENT } = require('../utils/bookingRules');
 
 const BOOKING_STATUSES = ['Pending', 'Confirmed', 'Completed', 'Cancelled', 'Rejected', 'Expired', 'Refund Pending', 'Refunded'];
 // Partners manage their own venue's bookings but can never mark an unpaid online booking as paid
@@ -313,5 +314,192 @@ exports.verifyCheckIn = async (req, res) => {
     } catch (error) {
         console.error("Check-in Error:", error);
         res.status(500).json({ success: false, message: 'Tactical Error: Failed to process entry clearance.' });
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Players cancelling their own bookings
+// ---------------------------------------------------------------------------
+
+const CANCEL_POLICY = `Cancel ${FULL_REFUND_HOURS} hours or more before your slot for a full refund. Later than that, ${LATE_CANCEL_FEE_PERCENT}% of the price is kept as a late-cancellation fee.`;
+const formatRupees = (n) => `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+// Can this player cancel this booking right now, and what would they get back?
+const selfCancelCheck = (booking) => {
+    const status = String(booking.status || '');
+    if (booking.isCheckedIn || /^completed$/i.test(status)) {
+        return { canCancel: false, reason: 'This booking has already been used, so it can no longer be cancelled.' };
+    }
+    if (/^(cancelled|rejected|expired|refund pending|refunded)$/i.test(status)) {
+        return { canCancel: false, reason: `This booking is already ${status.toLowerCase()}.` };
+    }
+    const online = Boolean(booking.orderId);
+    if (/^pending$/i.test(status)) {
+        if (online && !booking.paymentId) {
+            // An unpaid checkout: nothing was charged, so there is nothing to refund
+            return { canCancel: true, kind: 'unpaid', paid: 0, fee: 0, refundAmount: 0, fullRefund: true, feePercent: 0 };
+        }
+        return { canCancel: false, reason: 'This booking was made at the venue. Please contact the venue to cancel it.' };
+    }
+    if (/^confirmed$/i.test(status)) {
+        if (!online || !booking.paymentId) {
+            return { canCancel: false, reason: 'This booking was made at the venue. Please contact the venue to cancel it.' };
+        }
+        const quote = cancellationQuote(booking);
+        if (quote.error) return { canCancel: false, reason: quote.error };
+        return { canCancel: true, kind: 'paid', ...quote };
+    }
+    return { canCancel: false, reason: 'This booking cannot be cancelled online. Please contact the venue.' };
+};
+
+const findOwnBooking = async (req) => {
+    const booking = await Booking.findById(req.params.id);
+    if (!booking || String(booking.userId) !== String(req.user._id)) return null;
+    return booking;
+};
+
+// @route   GET /api/bookings/:id/cancel-quote
+// @desc    What the player would get back if they cancelled now
+// @access  The player who made the booking
+exports.getCancelQuote = async (req, res) => {
+    try {
+        const booking = await findOwnBooking(req);
+        if (!booking) return res.status(404).json({ success: false, message: 'Booking not found' });
+        res.status(200).json({ success: true, data: { ...selfCancelCheck(booking), policy: CANCEL_POLICY } });
+    } catch (error) {
+        console.error('Cancel Quote Error:', error);
+        res.status(500).json({ success: false, message: 'Server Error' });
+    }
+};
+
+// @route   PATCH /api/bookings/:id/cancel
+// @desc    The player cancels their own booking; paid bookings are refunded through Razorpay
+// @access  The player who made the booking
+exports.cancelMyBooking = async (req, res) => {
+    try {
+        const booking = await findOwnBooking(req);
+        if (!booking) return res.status(404).json({ success: false, message: 'Booking not found' });
+
+        const check = selfCancelCheck(booking);
+        if (!check.canCancel) return res.status(400).json({ success: false, message: check.reason });
+
+        const now = new Date();
+        const changed = () => res.status(409).json({ success: false, message: 'This booking just changed. Please refresh and try again.' });
+
+        // Unpaid checkout: release the slot, nothing to refund
+        if (check.kind === 'unpaid') {
+            const cancelled = await Booking.findOneAndUpdate(
+                { _id: booking._id, status: booking.status, paymentId: { $in: [null, ''] } },
+                { $set: { status: 'Cancelled', color: STATUS_COLORS.Cancelled, cancelledAt: now, cancelledBy: 'user', refundAmount: 0 } },
+                { returnDocument: 'after' }
+            );
+            if (!cancelled) return changed();
+            return res.status(200).json({ success: true, message: 'Your booking has been cancelled. You were not charged.', data: cancelled });
+        }
+
+        // Paid booking. Claim it atomically first, so a double click (or a check-in at the
+        // same moment) can never refund twice.
+        const paid = Number(check.paid) || 0;
+        const kept = paid > 0 ? (paid - check.refundAmount) / paid : 0; // share of the price the venue/platform keep
+        const claimed = await Booking.findOneAndUpdate(
+            { _id: booking._id, status: booking.status, isCheckedIn: { $ne: true } },
+            {
+                $set: {
+                    status: 'Refund Pending',
+                    color: STATUS_COLORS['Refund Pending'],
+                    cancelledAt: now,
+                    cancelledBy: 'user',
+                    refundAmount: check.refundAmount,
+                    adminCommission: Math.round((Number(booking.adminCommission) || 0) * kept * 100) / 100,
+                    partnerShare: Math.round((Number(booking.partnerShare) || 0) * kept * 100) / 100
+                }
+            },
+            { returnDocument: 'after' }
+        );
+        if (!claimed) return changed();
+
+        const { getRazorpay, BOOKING_XP } = require('./paymentController');
+
+        let result = claimed;
+        let refundNote;
+        if (check.refundAmount > 0) {
+            try {
+                const refund = await getRazorpay().payments.refund(claimed.paymentId, {
+                    amount: Math.round(check.refundAmount * 100), // paise
+                    speed: 'normal',
+                    notes: { bookingId: String(claimed._id), reason: 'Cancelled by player' }
+                });
+                result = await Booking.findByIdAndUpdate(
+                    claimed._id,
+                    { $set: { status: 'Cancelled', color: STATUS_COLORS.Cancelled, refundId: refund.id, refundStatus: refund.status || 'pending' } },
+                    { returnDocument: 'after' }
+                );
+                refundNote = 'Refunds usually reach your account in 5-7 working days.';
+            } catch (refundErr) {
+                // Stays "Refund Pending" so the team can finish it by hand
+                console.error('[REFUND] Razorpay refund failed for booking', String(claimed._id), (refundErr && refundErr.error && refundErr.error.description) || refundErr.message);
+                result = await Booking.findByIdAndUpdate(claimed._id, { $set: { refundStatus: 'failed' } }, { returnDocument: 'after' });
+                refundNote = "We couldn't start the refund automatically, so our team will process it by hand within 2 working days.";
+            }
+        } else {
+            refundNote = 'No refund is due for this booking.';
+            result = await Booking.findByIdAndUpdate(
+                claimed._id,
+                { $set: { status: 'Cancelled', color: STATUS_COLORS.Cancelled } },
+                { returnDocument: 'after' }
+            );
+        }
+
+        // Take back the XP and booking count the booking earned
+        await addXP(claimed.userId, -BOOKING_XP, 'totalBookings', -1);
+
+        const refundText = check.refundAmount > 0 ? `${formatRupees(check.refundAmount)} will be refunded` : 'No refund is due';
+        await createNotification({
+            recipient: claimed.userId,
+            type: 'BOOKING',
+            message: `You cancelled your booking at ${claimed.turfName} on ${claimed.date}. ${refundText}.`,
+            link: '/bookings'
+        });
+
+        try {
+            const venue = await Venue.findOne({ name: claimed.turfName }).select('owner');
+            if (venue && venue.owner) {
+                const t = parseTimeSlot(claimed.timeSlot);
+                await createNotification({
+                    recipient: venue.owner,
+                    sender: claimed.userId,
+                    type: 'BOOKING',
+                    message: `${claimed.user || 'A player'} cancelled their ${t ? t.time + ' ' : ''}booking on ${claimed.date}. The slot is free again.`,
+                    link: '/partner/bookings'
+                });
+            }
+        } catch (notifyErr) {
+            console.error('Partner cancel notification failed:', notifyErr.message);
+        }
+
+        try {
+            const user = await User.findById(claimed.userId).select('email first_name');
+            if (user && user.email) {
+                sendSelfCancellationEmail({
+                    email: user.email,
+                    name: user.first_name || claimed.user || 'there',
+                    venueName: claimed.turfName,
+                    date: claimed.date,
+                    timeSlot: claimed.timeSlot,
+                    refundAmount: check.refundAmount,
+                    refundNote
+                });
+            }
+        } catch (mailErr) {
+            console.error('Self-cancellation email failed:', mailErr.message);
+        }
+
+        const message = check.refundAmount > 0
+            ? `Your booking has been cancelled. ${formatRupees(check.refundAmount)} will be refunded. ${refundNote}`
+            : 'Your booking has been cancelled.';
+        res.status(200).json({ success: true, message, data: result });
+    } catch (error) {
+        console.error('Cancel Booking Error:', error);
+        res.status(500).json({ success: false, message: 'Server Error' });
     }
 };

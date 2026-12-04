@@ -96,6 +96,11 @@ const userSchema = new mongoose.Schema(
       unlockedAt: { type: Date, default: Date.now }
     }],
     pushToken: { type: String, default: null },
+    // Password reset: only a SHA-256 hash of the emailed token is stored, never the token itself
+    resetPasswordTokenHash: { type: String, select: false },
+    resetPasswordExpires: { type: Date, select: false },
+    // Login sessions issued before this moment are rejected (set when a password is reset)
+    passwordChangedAt: { type: Date },
   },
   {
     timestamps: true,
@@ -106,6 +111,8 @@ const userSchema = new mongoose.Schema(
 const stripSecrets = (doc, ret) => {
   delete ret.password;
   delete ret.pushToken;
+  delete ret.resetPasswordTokenHash;
+  delete ret.resetPasswordExpires;
   return ret;
 };
 userSchema.set('toJSON', { transform: stripSecrets });

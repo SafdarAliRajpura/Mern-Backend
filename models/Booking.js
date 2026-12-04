@@ -17,7 +17,14 @@ const bookingSchema = new mongoose.Schema({
     orderId: { type: String },
     paymentId: { type: String },
     isCheckedIn: { type: Boolean, default: false },
-    checkInTime: { type: Date }
+    checkInTime: { type: Date },
+
+    // Cancellation & refund (set when the player cancels from My Bookings)
+    cancelledAt: { type: Date },
+    cancelledBy: { type: String, enum: ['user', 'partner', 'admin'] },
+    refundAmount: { type: Number },
+    refundId: { type: String },
+    refundStatus: { type: String } // Razorpay refund status: pending | processed | failed
 }, { timestamps: true });
 
 // Tactical Indices for Query Acceleration

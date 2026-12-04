@@ -1,7 +1,8 @@
 const User = require('../models/User');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { sendWelcomeEmail, sendPasswordChangeAlert } = require('../utils/sendEmail');
+const crypto = require('crypto');
+const { sendWelcomeEmail, sendPasswordChangeAlert, sendPasswordResetEmail } = require('../utils/sendEmail');
 const { notifyAdmins } = require('./notificationController');
 const Booking = require('../models/Booking');
 const Discussion = require('../models/Discussion');
@@ -365,6 +366,88 @@ const changePassword = async (req, res) => {
     }
 };
 
+// Reset links expire after this many minutes and work once
+const RESET_TOKEN_MINUTES = 30;
+const MIN_PASSWORD_LENGTH = 6;
+const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+// Links always point at our own site (never at a host taken from the request)
+const frontendUrl = () => (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
+const { escapeRegex } = require('../utils/validation');
+
+// @desc    Email a one-time password reset link
+// @route   POST /api/auth/forgot-password
+// @access  Public
+// Always answers the same way, so it can't be used to find out who has an account.
+const forgotPassword = async (req, res) => {
+    const generic = { success: true, message: "If an account exists for that email, we've sent a link to reset the password." };
+    try {
+        const email = String(req.body?.email || '').trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return res.status(400).json({ success: false, message: 'Please enter a valid email address.' });
+        }
+
+        const user = await User.findOne({ email: new RegExp(`^${escapeRegex(email)}$`, 'i') });
+        // Banned accounts and partner applications that are still under review can't reset
+        if (user && !user.isBanned && !(user.role === 'partner' && !user.isApproved)) {
+            const token = crypto.randomBytes(32).toString('hex');
+            await User.updateOne(
+                { _id: user._id },
+                { $set: { resetPasswordTokenHash: hashToken(token), resetPasswordExpires: new Date(Date.now() + RESET_TOKEN_MINUTES * 60 * 1000) } }
+            );
+            sendPasswordResetEmail({
+                email: user.email,
+                name: user.first_name || 'there',
+                link: `${frontendUrl()}/reset-password/${token}`,
+                minutes: RESET_TOKEN_MINUTES
+            });
+        }
+        res.status(200).json(generic);
+    } catch (error) {
+        console.error('Forgot password error:', error);
+        res.status(500).json({ success: false, message: 'Something went wrong. Please try again.' });
+    }
+};
+
+// @desc    Set a new password using the emailed token
+// @route   POST /api/auth/reset-password
+// @access  Public
+const resetPassword = async (req, res) => {
+    try {
+        const { token, password } = req.body || {};
+        if (!token || typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) {
+            return res.status(400).json({ success: false, code: 'INVALID_TOKEN', message: 'This reset link is not valid. Please request a new one.' });
+        }
+        if (!password || String(password).length < MIN_PASSWORD_LENGTH) {
+            return res.status(400).json({ success: false, message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` });
+        }
+
+        const salt = await bcrypt.genSalt(10);
+        const hashed = await bcrypt.hash(String(password), salt);
+        // Consume the token atomically, so a link can only ever be used once
+        const user = await User.findOneAndUpdate(
+            { resetPasswordTokenHash: hashToken(token), resetPasswordExpires: { $gt: new Date() } },
+            {
+                $set: { password: hashed, passwordChangedAt: new Date() },
+                $unset: { resetPasswordTokenHash: '', resetPasswordExpires: '' }
+            },
+            { returnDocument: 'after' }
+        );
+        if (!user) {
+            return res.status(400).json({ success: false, code: 'INVALID_TOKEN', message: 'This reset link has expired or was already used. Please request a new one.' });
+        }
+
+        try {
+            sendPasswordChangeAlert({ email: user.email, name: user.first_name || 'there' });
+        } catch (mailErr) {
+            console.error('Password change alert failed:', mailErr.message);
+        }
+        res.status(200).json({ success: true, message: 'Your password has been updated. You can log in now.' });
+    } catch (error) {
+        console.error('Reset password error:', error);
+        res.status(500).json({ success: false, message: 'Something went wrong. Please try again.' });
+    }
+};
+
 // @desc    Update push token
 // @route   PUT /api/auth/push-token
 // @access  Private
@@ -386,5 +469,7 @@ module.exports = {
     onboardPartner,
     updateProfile,
     changePassword,
-    updatePushToken
+    updatePushToken,
+    forgotPassword,
+    resetPassword
 };

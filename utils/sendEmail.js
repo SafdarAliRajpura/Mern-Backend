@@ -206,6 +206,72 @@ const sendPasswordChangeAlert = ({ email, name }) => {
 };
 
 /**
+ * Password reset link (expires after `minutes`)
+ */
+const sendPasswordResetEmail = ({ email, name, link, minutes }) => {
+    const mailOptions = {
+        from: process.env.EMAIL_FROM || '"TurfX" <hbrajpura110@gmail.com>',
+        to: email,
+        subject: 'Reset your TurfX password',
+        text: `Hi ${name},
+
+We got a request to reset the password for your TurfX account. Open this link to choose a new password:
+
+${link}
+
+The link works once and expires in ${minutes} minutes. If you didn't ask for this, you can ignore this email and your password stays the same.
+
+TurfX`,
+        html: `
+            <div style="font-family: 'Segoe UI', system-ui, sans-serif; max-width: 560px; margin: auto; background-color: #0f172a; border-radius: 24px; border: 1px solid #1e293b; color: #f8fafc; overflow: hidden;">
+                <div style="padding: 40px 40px 10px; text-align: center;">
+                    <div style="display: inline-block; width: 56px; height: 56px; line-height: 56px; background: #39ff14; border-radius: 16px; font-size: 26px;">🔑</div>
+                    <h1 style="margin: 20px 0 0; font-size: 24px; font-weight: 900; color: #ffffff;">Reset your password</h1>
+                </div>
+                <div style="padding: 20px 40px 40px; text-align: center;">
+                    <p style="font-size: 15px; color: #cbd5e1; line-height: 1.6;">Hi <strong>${name}</strong>, we got a request to reset the password for your TurfX account.</p>
+                    <a href="${link}" style="display: inline-block; margin: 20px 0; padding: 14px 28px; background: #39ff14; color: #000000; text-decoration: none; font-weight: 800; border-radius: 12px;">Choose a new password</a>
+                    <p style="font-size: 13px; color: #94a3b8; line-height: 1.6;">The link works once and expires in ${minutes} minutes.<br />If you didn't ask for this, ignore this email. Your password stays the same.</p>
+                    <p style="font-size: 11px; color: #64748b; word-break: break-all; margin-top: 24px;">If the button doesn't work, paste this link into your browser:<br />${link}</p>
+                </div>
+            </div>
+        `
+    };
+    transporter.sendMail(mailOptions, (error) => {
+        if (error) console.log('Error sending password reset email:', error.message);
+    });
+};
+
+/**
+ * Player cancelled their own booking; says how much is being refunded
+ */
+const sendSelfCancellationEmail = ({ email, name, venueName, date, timeSlot, refundAmount, refundNote }) => {
+    const mailOptions = {
+        from: process.env.EMAIL_FROM || '"TurfX" <hbrajpura110@gmail.com>',
+        to: email,
+        subject: `Booking cancelled: ${venueName}, ${date}`,
+        html: `
+            <div style="font-family: 'Segoe UI', system-ui, sans-serif; max-width: 560px; margin: auto; background-color: #0f172a; border-radius: 24px; border: 1px solid #1e293b; color: #f8fafc; overflow: hidden;">
+                <div style="padding: 36px 40px 10px;">
+                    <h1 style="margin: 0; font-size: 22px; font-weight: 900; color: #ffffff;">Your booking is cancelled</h1>
+                    <p style="font-size: 15px; color: #cbd5e1; line-height: 1.6;">Hi <strong>${name}</strong>, you cancelled this booking:</p>
+                </div>
+                <div style="margin: 0 40px; padding: 20px; background: rgba(255,255,255,0.04); border: 1px solid #1e293b; border-radius: 16px; font-size: 14px; color: #e2e8f0; line-height: 1.8;">
+                    <strong>${venueName}</strong><br />${date}<br />${timeSlot}
+                </div>
+                <div style="padding: 24px 40px 36px;">
+                    <p style="font-size: 16px; font-weight: 800; color: #39ff14; margin: 0;">Refund: ₹${refundAmount}</p>
+                    <p style="font-size: 13px; color: #94a3b8; line-height: 1.6;">${refundNote}</p>
+                </div>
+            </div>
+        `
+    };
+    transporter.sendMail(mailOptions, (error) => {
+        if (error) console.log('Error sending cancellation email:', error.message);
+    });
+};
+
+/**
  * Send Booking Confirmation
  */
 const sendBookingConfirmation = ({ email, name, venueName, date, timeSlot }) => {
@@ -464,6 +530,8 @@ const sendEventJoinNotification = ({ organizerEmail, organizerName, eventTitle, 
 };
 
 module.exports = {
+    sendPasswordResetEmail,
+    sendSelfCancellationEmail,
     sendWelcomeEmail,
     sendBanEmail,
     sendUnbanEmail,

@@ -23,6 +23,9 @@ const getRazorpay = () => {
     });
 };
 
+exports.getRazorpay = getRazorpay;
+exports.BOOKING_XP = BOOKING_XP;
+
 // Constant-time comparison of the Razorpay HMAC signature
 const isValidSignature = (orderId, paymentId, signature) => {
     if (!orderId || !paymentId || !signature) return false;
