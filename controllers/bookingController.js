@@ -365,21 +365,51 @@ exports.updateBookingStatus = async (req, res) => {
 // @desc    Check a player in at the gate (QR code or the last 15 characters of the booking ID)
 // @access  Partner (own venues) / Admin
 // Only works on the day: from CHECKIN_OPENS_MINUTES before the slot until the slot ends.
+// What the gate needs to see about a pass: who, where and when
+const passInfo = (b) => {
+    const t = parseTimeSlot(b.timeSlot);
+    const player = b.userId && b.userId.first_name ? `${b.userId.first_name} ${b.userId.last_name || ''}`.trim() : (b.user || 'Walk-in');
+    return {
+        id: b._id,
+        code: String(b._id).slice(-15).toUpperCase(),
+        player,
+        venue: b.turfName,
+        court: t ? t.courtName : null,
+        time: t ? t.time : null,
+        date: b.date,
+        sport: b.sport,
+        checkInTime: b.checkInTime || null
+    };
+};
+
 exports.verifyCheckIn = async (req, res) => {
     try {
         let bookingId = String(req.params.id || '').trim();
 
         if (bookingId.length === 15) {
-            // Manual pass code: the last 15 characters of the booking ID, searched within the partner's venues
-            const scope = {};
+            // Manual pass code: the last 15 characters of the booking ID
+            if (!/^[a-f0-9]{15}$/i.test(bookingId)) {
+                return res.status(400).json({ success: false, code: 'BAD_CODE', message: "That isn't a TurfX pass code. Pass codes use only the letters A-F and numbers." });
+            }
+            const findByCode = async (match) => {
+                const [hit] = await Booking.aggregate([
+                    { $match: match },
+                    { $match: { $expr: { $regexMatch: { input: { $toString: '$_id' }, regex: `${bookingId}$`, options: 'i' } } } },
+                    { $limit: 1 },
+                    { $project: { _id: 1 } }
+                ]);
+                return hit;
+            };
+            let match;
             if (String(req.user.role).toLowerCase() === 'partner') {
                 const names = (await Venue.find({ owner: req.user.id }).select('name').lean()).map((v) => v.name);
-                scope.turfName = { $in: names };
+                // Searched within the partner's venues first; a pass for someone else's venue falls through to the venue check below
+                match = (names.length && await findByCode({ turfName: { $in: names } })) || await findByCode({});
+            } else {
+                match = await findByCode({});
             }
-            const candidates = await Booking.find({ ...scope, status: { $in: ['Confirmed', 'Completed'] } }).select('_id').lean();
-            const match = candidates.find((b) => String(b._id).toUpperCase().endsWith(bookingId.toUpperCase()));
             if (!match) {
-                return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'No booking matches that pass code at your venues.' });
+                return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'No booking matches that pass code.' });
             }
             bookingId = match._id;
         } else if (!mongoose.Types.ObjectId.isValid(bookingId)) {
@@ -394,7 +424,7 @@ exports.verifyCheckIn = async (req, res) => {
         if (String(req.user.role).toLowerCase() === 'partner') {
             const venue = await Venue.exists({ name: booking.turfName, owner: req.user.id });
             if (!venue) {
-                return res.status(403).json({ success: false, code: 'WRONG_VENUE', message: `This pass is for ${booking.turfName}, which isn't one of your venues.` });
+                return res.status(403).json({ success: false, code: 'WRONG_VENUE', message: `This pass is for ${booking.turfName}, which isn't one of your venues.`, pass: { venue: booking.turfName } });
             }
         }
 
@@ -403,7 +433,8 @@ exports.verifyCheckIn = async (req, res) => {
                 success: false,
                 code: 'ALREADY_IN',
                 message: `Already checked in at ${formatVenueTime(new Date(booking.checkInTime))}.`,
-                data: booking
+                data: booking,
+                pass: passInfo(booking)
             });
         }
 
@@ -412,7 +443,8 @@ exports.verifyCheckIn = async (req, res) => {
                 success: false,
                 code: 'NOT_CONFIRMED',
                 message: `This booking can't be used: it is ${String(booking.status).toLowerCase()}.`,
-                data: booking
+                data: booking,
+                pass: passInfo(booking)
             });
         }
 
@@ -426,7 +458,8 @@ exports.verifyCheckIn = async (req, res) => {
                     success: false,
                     code: 'TOO_EARLY',
                     message: `Too early. This booking is for ${booking.date} at ${formatVenueTime(start)}; check-in opens ${CHECKIN_OPENS_MINUTES} minutes before.`,
-                    data: booking
+                    data: booking,
+                pass: passInfo(booking)
                 });
             }
             if (now > ends) {
@@ -434,7 +467,8 @@ exports.verifyCheckIn = async (req, res) => {
                     success: false,
                     code: 'ENDED',
                     message: `This slot (${booking.date}, ${formatVenueTime(start)}) has already ended.`,
-                    data: booking
+                    data: booking,
+                pass: passInfo(booking)
                 });
             }
         }
@@ -460,7 +494,7 @@ exports.verifyCheckIn = async (req, res) => {
             });
         }
 
-        res.status(200).json({ success: true, message: 'Checked in. Enjoy the game!', data: updated });
+        res.status(200).json({ success: true, message: 'Checked in. Enjoy the game!', data: updated, pass: passInfo(updated) });
     } catch (error) {
         console.error("Check-in Error:", error);
         res.status(500).json({ success: false, message: 'Something went wrong while checking in. Please try again.' });

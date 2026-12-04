@@ -3,7 +3,7 @@ const router = express.Router();
 const { createBooking, getAllBookings, updateBookingStatus, getPublicBookings, verifyCheckIn, getCancelQuote, cancelMyBooking } = require('../controllers/bookingController');
 const { protect, authorize, optionalAuth } = require('../middleware/authMiddleware');
 const { validateIdParam } = require('../utils/validation');
-const { getSchedule, createWalkIn, createBlocks, deleteBlock } = require('../controllers/scheduleController');
+const { getSchedule, getArrivals, createWalkIn, createBlocks, deleteBlock } = require('../controllers/scheduleController');
 
 router.route('/public')
     .get(optionalAuth, getPublicBookings);
@@ -15,6 +15,8 @@ router.route('/')
 
 // Partner day schedule: court x time grid, walk-ins and blocked slots
 router.get('/schedule', protect, authorize('partner', 'admin'), getSchedule);
+// Gate scanner: today's bookings across the partner's venues
+router.get('/arrivals', protect, authorize('partner', 'admin'), getArrivals);
 router.post('/walk-in', protect, authorize('partner', 'admin'), createWalkIn);
 router.post('/blocks', protect, authorize('partner', 'admin'), createBlocks);
 router.delete('/blocks/:id', validateIdParam(), protect, authorize('partner', 'admin'), deleteBlock);

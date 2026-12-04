@@ -152,6 +152,69 @@ exports.getSchedule = async (req, res) => {
     }
 };
 
+// Slot start in minutes, with "12:00 AM" (the end of the day) last
+const daySortKey = (time) => {
+    const m = parseTimeToMinutes(time);
+    if (m === null || m === undefined) return 24 * 60 + 1;
+    return m === 0 ? 24 * 60 : m;
+};
+
+// @route   GET /api/bookings/arrivals?venueId=
+// @desc    Today's bookings at the partner's venues, for the gate scanner's arrivals list
+// @access  Partner (own venues) / Admin (one venue, or all)
+exports.getArrivals = async (req, res) => {
+    try {
+        const venueId = req.query.venueId;
+        if (venueId && !mongoose.Types.ObjectId.isValid(String(venueId))) {
+            return res.status(400).json({ success: false, message: 'Pick one of your venues.' });
+        }
+        const query = {};
+        if (!isAdmin(req)) query.owner = req.user.id;
+        if (venueId) query._id = venueId;
+        const venues = await Venue.find(query).select('name').lean();
+        const names = venues.map((v) => v.name);
+
+        const date = venueDateIso();
+        const dateLabel = formatBookingDate(parseIsoDate(date));
+        const now = Date.now();
+        const docs = names.length
+            ? await Booking.find({ turfName: { $in: names }, date: dateLabel, status: { $in: ['Confirmed', 'Completed'] } })
+                .populate('userId', 'first_name last_name')
+                .limit(500)
+                .lean()
+            : [];
+
+        const items = docs
+            .map((b) => ({
+                ...toItem(b, now),
+                venue: b.turfName,
+                sport: b.sport,
+                code: String(b._id).slice(-15).toUpperCase(),
+                checkInTime: b.checkInTime || null
+            }))
+            .sort((a, b) => daySortKey(a.time) - daySortKey(b.time) || String(a.courtName).localeCompare(String(b.courtName)));
+
+        res.status(200).json({
+            success: true,
+            data: {
+                date,
+                dateLabel,
+                venues: names,
+                items,
+                summary: {
+                    total: items.length,
+                    checkedIn: items.filter((i) => i.checkedIn).length,
+                    noShows: items.filter((i) => i.noShow).length,
+                    waiting: items.filter((i) => !i.checkedIn && !i.noShow && i.status === 'Confirmed').length
+                }
+            }
+        });
+    } catch (error) {
+        console.error('Arrivals Error:', error);
+        res.status(500).json({ success: false, message: "Couldn't load today's arrivals." });
+    }
+};
+
 // Shared checks for a court + time on a date at a venue
 const resolveSlot = (venue, { courtName, date, time }) => {
     const dateParts = parseIsoDate(date);
