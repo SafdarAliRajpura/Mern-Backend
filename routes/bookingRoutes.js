@@ -3,6 +3,7 @@ const router = express.Router();
 const { createBooking, getAllBookings, updateBookingStatus, getPublicBookings, verifyCheckIn, getCancelQuote, cancelMyBooking } = require('../controllers/bookingController');
 const { protect, authorize, optionalAuth } = require('../middleware/authMiddleware');
 const { validateIdParam } = require('../utils/validation');
+const { getSchedule, createWalkIn, createBlocks, deleteBlock } = require('../controllers/scheduleController');
 
 router.route('/public')
     .get(optionalAuth, getPublicBookings);
@@ -11,6 +12,12 @@ router.route('/public')
 router.route('/')
     .post(protect, authorize('partner', 'admin'), createBooking)
     .get(protect, authorize('user', 'partner', 'admin'), getAllBookings); 
+
+// Partner day schedule: court x time grid, walk-ins and blocked slots
+router.get('/schedule', protect, authorize('partner', 'admin'), getSchedule);
+router.post('/walk-in', protect, authorize('partner', 'admin'), createWalkIn);
+router.post('/blocks', protect, authorize('partner', 'admin'), createBlocks);
+router.delete('/blocks/:id', validateIdParam(), protect, authorize('partner', 'admin'), deleteBlock);
 
 // Players cancel their own bookings (refund rules in utils/bookingRules)
 router.route('/:id/cancel-quote')

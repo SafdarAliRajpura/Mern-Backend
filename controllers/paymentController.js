@@ -94,7 +94,9 @@ exports.createOrder = async (req, res) => {
         if (conflict) {
             return res.status(409).json({
                 success: false,
-                message: 'This slot was just booked by another athlete. Please choose another time.'
+                message: conflict.status === 'Blocked'
+                    ? "The venue isn't taking bookings for this slot. Please choose another time."
+                    : 'This slot was just booked by another athlete. Please choose another time.'
             });
         }
 

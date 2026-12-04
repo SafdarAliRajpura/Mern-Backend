@@ -159,11 +159,27 @@ exports.getAllBookings = async (req, res) => {
         }
         // Admin stays empty query (returns all)
 
+        // Blocked slots aren't bookings; partners see them on the schedule
+        query.status = { $ne: 'Blocked' };
         const bookings = await Booking.find(query).sort({ createdAt: -1 }).lean();
-        // noShow: the slot ended and the player never checked in (worked out live, nothing is stored)
         const now = Date.now();
-        // venueShare: what the venue keeps from this booking (after TurfX's commission on online payments)
-        res.status(200).json({ success: true, data: bookings.map((b) => ({ ...b, noShow: isNoShow(b, now), venueShare: Math.round(bookingMoney(b).net) })) });
+        res.status(200).json({
+            success: true,
+            data: bookings.map((b) => {
+                const t = parseTimeSlot(b.timeSlot);
+                const start = bookingSlotStart(b);
+                return {
+                    ...b,
+                    // the slot ended and the player never checked in (worked out live, nothing is stored)
+                    noShow: isNoShow(b, now),
+                    // what the venue keeps from this booking (after TurfX's commission on online payments)
+                    venueShare: Math.round(bookingMoney(b).net),
+                    time: t ? t.time : null,
+                    courtName: t ? t.courtName : null,
+                    slotStart: start ? start.toISOString() : null
+                };
+            })
+        });
     } catch (error) {
         console.error("Get All Bookings Error:", error);
         res.status(500).json({ success: false, message: 'Server Error' });
@@ -307,6 +323,16 @@ exports.updateBookingStatus = async (req, res) => {
             });
         }
 
+        // "Completed" from the partner = the player turned up (for walk-ins and anyone the scanner missed)
+        if (status === 'Completed' && !existing.isCheckedIn) {
+            const start = bookingSlotStart(existing);
+            if (start && Date.now() < start.getTime() - CHECKIN_OPENS_MINUTES * 60 * 1000) {
+                return res.status(400).json({ success: false, message: `It's too early to mark this player as arrived. The slot starts at ${formatVenueTime(start)} on ${existing.date}.` });
+            }
+            existing.isCheckedIn = true;
+            existing.checkInTime = new Date();
+        }
+
         existing.status = status;
         existing.color = STATUS_COLORS[status] || existing.color;
         if (cancelling) {
@@ -328,7 +354,7 @@ exports.updateBookingStatus = async (req, res) => {
             });
         }
 
-        res.status(200).json({ success: true, message: `Booking marked ${status.toLowerCase()}.`, data: booking });
+        res.status(200).json({ success: true, message: status === 'Completed' ? 'Marked as arrived.' : `Booking marked ${status.toLowerCase()}.`, data: booking });
     } catch (error) {
         console.error("Update Status Error:", error);
         res.status(500).json({ success: false, message: 'Server Error' });

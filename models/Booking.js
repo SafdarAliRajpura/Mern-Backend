@@ -16,6 +16,10 @@ const bookingSchema = new mongoose.Schema({
     partnerShare: { type: Number, default: 0 },
     orderId: { type: String },
     paymentId: { type: String },
+    // Bookings the venue records itself (walk-ins, phone bookings) and slots it blocks
+    source: { type: String, enum: ['online', 'walk-in', 'block'] },
+    phone: { type: String, maxlength: 20 },
+    note: { type: String, maxlength: 200 }, // walk-in note, or why a slot is blocked
     isCheckedIn: { type: Boolean, default: false },
     checkInTime: { type: Date },
 

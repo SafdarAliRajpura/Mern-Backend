@@ -23,6 +23,9 @@ const SLOT_MINUTES = 60;
 const CHECKIN_OPENS_MINUTES = Number(process.env.CHECKIN_OPENS_MINUTES) || 60;
 const LATE_CANCEL_FEE_PERCENT = 50;
 
+// Opening hours used when a venue hasn't set its own (same list the booking page shows)
+const DEFAULT_SLOTS = ['06:00 AM', '07:00 AM', '08:00 AM', '04:00 PM', '05:00 PM', '06:00 PM', '07:00 PM', '08:00 PM', '09:00 PM'];
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // "2026-12-20" -> { y, m, d } (no timezone shifting)
@@ -54,6 +57,31 @@ const parseTimeToMinutes = (timeStr) => {
     let h = Number(m[1]) % 12;
     if (m[3].toUpperCase() === 'PM') h += 12;
     return h * 60 + Number(m[2]);
+};
+
+// Today's date in venue time, as "YYYY-MM-DD"
+const venueDateIso = (at = new Date()) => {
+    const d = new Date(at.getTime() + VENUE_UTC_OFFSET_MINUTES * 60 * 1000);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+};
+
+// A venue's opening times in day order ("12:00 AM" is the last slot of the day)
+const slotOrder = (t) => {
+    const m = parseTimeToMinutes(t);
+    return m === 0 ? 24 * 60 : m;
+};
+const venueSlots = (venue) => {
+    const list = Array.isArray(venue && venue.slots) && venue.slots.length > 0 ? venue.slots : DEFAULT_SLOTS;
+    return [...new Set(list)].filter((t) => parseTimeToMinutes(t) !== null).sort((a, b) => slotOrder(a) - slotOrder(b));
+};
+
+// A venue's courts. Legacy venues without courts have a single "Main Arena".
+const venueCourts = (venue) => {
+    const courts = Array.isArray(venue && venue.courts) ? venue.courts.filter((c) => c && c.name) : [];
+    if (courts.length === 0) {
+        return [{ name: 'Main Arena', category: (venue && venue.sports && venue.sports[0]) || 'Football', price: Number(venue && venue.price) || 0 }];
+    }
+    return courts.map((c) => ({ name: c.name, category: c.category || 'Football', price: Number(c.price) || Number(venue.price) || 0 }));
 };
 
 // Resolve the court a user picked. Legacy venues without courts expose a single "Main Arena".
@@ -175,9 +203,10 @@ const computeHourlyRate = (venue, court, dateParts, startMinutes) => {
 
 // Mongo filter for bookings that currently occupy a slot (confirmed, or a fresh unpaid hold)
 // (older records use lowercase statuses, so match case-insensitively)
+// "Blocked" = the venue took the slot off sale (maintenance, private event...)
 const activeHoldFilter = () => ({
     $or: [
-        { status: { $in: ['Confirmed', 'Completed', 'confirmed', 'completed'] } },
+        { status: { $in: ['Confirmed', 'Completed', 'confirmed', 'completed', 'Blocked'] } },
         { status: { $in: ['Pending', 'pending'] }, orderId: { $exists: false } }, // offline/manual pending bookings never expire
         { status: { $in: ['Pending', 'pending'] }, createdAt: { $gt: new Date(Date.now() - PENDING_HOLD_MINUTES * 60 * 1000) } }
     ]
@@ -235,6 +264,13 @@ const quoteSlot = ({ venue, courtName, sport, date, time }) => {
 };
 
 module.exports = {
+    DEFAULT_SLOTS,
+    venueDateIso,
+    venueSlots,
+    venueCourts,
+    parseIsoDate,
+    formatBookingDate,
+    slotStartInstant,
     PENDING_HOLD_MINUTES,
     PEAK_START_HOUR,
     PEAK_END_HOUR,

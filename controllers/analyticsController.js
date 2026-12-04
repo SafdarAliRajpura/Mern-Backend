@@ -4,7 +4,7 @@ const Venue = require('../models/Venue');
 const { serializeVenue } = require('./venueController');
 const Tournament = require('../models/Tournament');
 const TournamentRegistration = require('../models/TournamentRegistration');
-const { bookingSlotStart, isNoShow, bookingMoney, isActiveBooking, COMMISSION_RATE } = require('../utils/bookingRules');
+const { bookingSlotStart, isNoShow, bookingMoney, isActiveBooking, COMMISSION_RATE, venueSlots, venueCourts } = require('../utils/bookingRules');
 
 const DAY = 24 * 60 * 60 * 1000;
 const PERF_COLORS = ['#a855f7', '#39ff14', '#00f3ff', '#ff00ff', '#facc15'];
@@ -21,7 +21,7 @@ const getDashboardMetrics = async (req, res) => {
         const admin = role === 'admin';
         const now = Date.now();
 
-        const venues = await Venue.find(admin ? {} : { owner: req.user.id }).select('name slots courts').lean();
+        const venues = await Venue.find(admin ? {} : { owner: req.user.id }).select('name slots courts sports price').lean();
         const venueNames = venues.map((v) => v.name);
         const bookingsQuery = admin ? {} : { turfName: { $in: venueNames } };
         const bookings = await Booking.find(bookingsQuery)
@@ -29,7 +29,7 @@ const getDashboardMetrics = async (req, res) => {
             .lean();
 
         // Slot-hours a day across every court of every venue
-        const dailyCapacity = venues.reduce((sum, v) => sum + (v.slots?.length || 0) * Math.max(1, v.courts?.length || 0), 0);
+        const dailyCapacity = venues.reduce((sum, v) => sum + venueSlots(v).length * venueCourts(v).length, 0);
 
         const rows = bookings.map((b) => {
             const start = bookingSlotStart(b);
@@ -124,7 +124,7 @@ const getDashboardMetrics = async (req, res) => {
             net: Math.round(todayRows.reduce((s, r) => s + r.money.net, 0))
         };
 
-        const recentBookings = await Booking.find(bookingsQuery)
+        const recentBookings = await Booking.find({ ...bookingsQuery, status: { $ne: 'Blocked' } })
             .populate('userId', 'first_name last_name user_profile')
             .sort({ createdAt: -1 })
             .limit(5)
