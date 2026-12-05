@@ -70,6 +70,13 @@ exports.saveDraftSession = async (req, res) => {
             data: session
         });
     } catch (error) {
+        // Bad input (e.g. an unknown status or a malformed field) is the client's mistake, not a server error.
+        if (error.name === 'ValidationError' || error.name === 'CastError') {
+            const message = error.errors
+                ? Object.values(error.errors).map(e => e.message).join(', ')
+                : error.message;
+            return res.status(400).json({ success: false, message });
+        }
         console.error('[DRAFT CONTROLLER] Save Error:', error);
         res.status(500).json({
             success: false,

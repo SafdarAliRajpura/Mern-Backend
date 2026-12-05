@@ -1,21 +1,31 @@
 const nodemailer = require('nodemailer');
 
-const transporter = nodemailer.createTransport({
-    host: 'smtp.gmail.com',
-    port: 465,
-    secure: true,
-    auth: {
-        user: process.env.EMAIL_USER || 'hbrajpura110@gmail.com',
-        pass: process.env.EMAIL_PASS || 'wmwzexqfxqycufll'
-    }
-});
+const EMAIL_USER = process.env.EMAIL_USER;
+const EMAIL_PASS = process.env.EMAIL_PASS;
+const FROM = process.env.EMAIL_FROM || (EMAIL_USER ? `"Arena Pro" <${EMAIL_USER}>` : undefined);
+
+// Credentials come only from the environment. Without them, emails are skipped
+// (logged) instead of falling back to a built-in account.
+const transporter = EMAIL_USER && EMAIL_PASS
+    ? nodemailer.createTransport({
+        host: 'smtp.gmail.com',
+        port: 465,
+        secure: true,
+        auth: { user: EMAIL_USER, pass: EMAIL_PASS }
+    })
+    : {
+        sendMail(mailOptions, callback) {
+            console.warn(`Email not configured (EMAIL_USER/EMAIL_PASS missing); skipped "${mailOptions.subject}" to ${mailOptions.to}`);
+            if (callback) callback(null, { skipped: true });
+        }
+    };
 
 /**
  * Send Welcome Email to Regular Users
  */
 const sendWelcomeEmail = ({ email, name }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"Arena Pro" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: 'Welcome to the Arena, Champion! 🏟️',
         html: `
@@ -50,7 +60,7 @@ const sendWelcomeEmail = ({ email, name }) => {
  */
 const sendBanEmail = ({ email, name }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"Arena Pro" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: 'Account Status Update - Arena Pro ⚠️',
         html: `
@@ -77,7 +87,7 @@ const sendBanEmail = ({ email, name }) => {
  */
 const sendUnbanEmail = ({ email, name }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"Arena Pro" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: 'Welcome Back to the Pitch! 🟢',
         html: `
@@ -105,7 +115,7 @@ const sendUnbanEmail = ({ email, name }) => {
  */
 const sendPartnerApprovalEmail = ({ email, name, turfName, password }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"Arena Pro Admin" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: 'Ground Partnership Approved! 🏟️✨',
         html: `
@@ -148,7 +158,7 @@ const sendPartnerApprovalEmail = ({ email, name, turfName, password }) => {
  */
 const sendPartnerRejectionEmail = ({ email, name, turfName }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"Arena Pro Scrutiny" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: 'Application Status - Arena Pro Partnership 🏟️🚫',
         html: `
@@ -177,7 +187,7 @@ const sendPartnerRejectionEmail = ({ email, name, turfName }) => {
  */
 const sendPasswordChangeAlert = ({ email, name }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"Arena Pro Security" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: 'Security Alert: Password Changed 🔐',
         html: `
@@ -210,7 +220,7 @@ const sendPasswordChangeAlert = ({ email, name }) => {
  */
 const sendPasswordResetEmail = ({ email, name, link, minutes }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"TurfX" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: 'Reset your TurfX password',
         text: `Hi ${name},
@@ -247,7 +257,7 @@ TurfX`,
  */
 const sendSelfCancellationEmail = ({ email, name, venueName, date, timeSlot, refundAmount, refundNote }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"TurfX" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: `Booking cancelled: ${venueName}, ${date}`,
         html: `
@@ -276,7 +286,7 @@ const sendSelfCancellationEmail = ({ email, name, venueName, date, timeSlot, ref
  */
 const sendBookingConfirmation = ({ email, name, venueName, date, timeSlot }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"Arena Pro" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: 'Booking Confirmed! Get Ready to Play ⚽',
         html: `
@@ -319,7 +329,7 @@ const sendBookingConfirmation = ({ email, name, venueName, date, timeSlot }) => 
  */
 const sendInquiryReplyEmail = ({ email, name, subject, originalMessage, replyMessage }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"Arena Pro Support" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: `Re: ${subject} - Arena Pro Support`,
         html: `
@@ -356,7 +366,7 @@ const sendBookingCancellation = ({ email, name, venueName, date, timeSlot, reaso
                     <p style="font-size: 13px; color: #94a3b8; line-height: 1.6;">${refundNote || ''}</p>`
         : `<p style="font-size: 13px; color: #94a3b8; line-height: 1.6;">${refundNote || 'If you paid at the venue, please speak to the venue about getting your money back.'}</p>`;
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"TurfX" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: `Booking cancelled by the venue: ${venueName}, ${date}`,
         text: `Hi ${name}, ${venueName} cancelled your booking on ${date} (${timeSlot}).${reason ? ` Reason: ${reason}.` : ''} ${Number(refundAmount) > 0 ? `You'll get a full refund of ₹${refundAmount}. ${refundNote || ''}` : (refundNote || '')}`,
@@ -385,7 +395,7 @@ const sendBookingCancellation = ({ email, name, venueName, date, timeSlot, reaso
  */
 const sendTournamentCancelledEmail = ({ email, name, tournamentName, teamName, reason, refundAmount, refundNote }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"TurfX" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: `Tournament cancelled: ${tournamentName}`,
         text: `Hi ${name}, ${tournamentName} has been cancelled by the organiser.${reason ? ` Reason: ${reason}.` : ''} ${Number(refundAmount) > 0 ? `Your entry fee of ₹${refundAmount} for ${teamName} is being refunded. ${refundNote || ''}` : ''}`,
@@ -414,7 +424,7 @@ const sendTournamentCancelledEmail = ({ email, name, tournamentName, teamName, r
  */
 const sendTournamentRegistrationEmail = ({ email, name, tournamentName, teamName, entryFee, date, players }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"Arena Pro Championships" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: email,
         subject: `Locked & Loaded: ${teamName} is for ${tournamentName}! 🏆`,
         html: `
@@ -477,7 +487,7 @@ const sendTournamentRegistrationEmail = ({ email, name, tournamentName, teamName
  */
 const sendEventJoinNotification = ({ organizerEmail, organizerName, eventTitle, joinerName }) => {
     const mailOptions = {
-        from: process.env.EMAIL_FROM || '"Arena Pro Community" <hbrajpura110@gmail.com>',
+        from: FROM,
         to: organizerEmail,
         subject: `New Athlete Alert! ${joinerName} just joined your ${eventTitle}! 🏟️`,
         html: `
