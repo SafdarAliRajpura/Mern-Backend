@@ -10,11 +10,14 @@
 4. Frontend settings: `Responsive-Turf-Booking-Site\.env` is already in the repo. `.env.example` there shows the keys.
 5. Run `npm install` in both folders.
 6. Data:
-   - With the private backup zip: copy its `backend-scripts\*.js` into `Mern-Backend\scripts\`, then
+   - With the private backup zip (it holds `turfx_db_export.json`):
      `cd C:\MERN\Mern-Backend; node scripts\db_import.js C:\path\to\turfx_db_export.json`
      (this replaces the database contents and brings back every account, turf, booking, tournament and review).
    - Without it the database starts empty. Create an admin:
      `$env:ADMIN_EMAIL="admin@example.com"; $env:ADMIN_PASSWORD="a-password-of-12-or-more-chars"; node seed_admin.js`
+     For demo data (1 partner, 3 turfs, 12 players, ~75 bookings): `node scripts\seed_review_demo.js`.
+     It writes the logins with a new random password to `C:\MERN\DEMO_ACCOUNTS.md`.
+   - To make a new backup of the database: `node scripts\db_export.js` (writes `C:\MERN\turfx_db_export.json`; keep it private).
 7. Start the servers: `npm start` in Mern-Backend, then `npm start` in Responsive-Turf-Booking-Site, and open http://localhost:3000.
 
 Never commit `.env` or the database export: they hold keys, user data and password hashes.
