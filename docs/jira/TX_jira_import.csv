@@ -1,0 +1,118 @@
+Issue ID,Issue Type,Summary,Epic Name,Parent,Priority,Story Points,Sprint,Status,Due Date,Labels,Description
+1,Epic,User Accounts & Authentication,User Accounts & Authentication,,High,,,Done,,phase1,"FR: registration, login, JWT, profile. Sprints: S1–S3. (Doc key TX-1)"
+2,Epic,"User Portal, Search & Navigation","User Portal, Search & Navigation",,High,,,Done,,phase1,"Home, turfs, booking, contact pages; global search; onboarding; Arena Pro menu. Sprints: S4, S13. (Doc key TX-2)"
+3,Epic,"Turf Booking, Payments & Check-in","Turf Booking, Payments & Check-in",,High,,,In Progress,,phase1,"Slot availability, Razorpay, receipts, QR match pass, PDF ticket, QR check-in. Sprints: S5, S9, Backlog. (Doc key TX-3)"
+4,Epic,Partner (Turf Owner) Module,Partner (Turf Owner) Module,,High,,,Done,,phase1,"Owner login, turf details, slots, availability, bookings, tournaments. Sprints: S6. (Doc key TX-4)"
+5,Epic,Admin Module,Admin Module,,High,,,Done,,phase1,"Users, partners, listings, bookings, maintenance. Sprints: S7. (Doc key TX-5)"
+6,Epic,Community & Host Match,Community & Host Match,,High,,,Done,,phase1,Host-match form and user-side listing. Sprints: S8. (Doc key TX-6)
+7,Epic,"Match Tools (Draft Room, Tactical Playbook, ScoreHub)","Match Tools (Draft Room, Tactical Playbook, ScoreHub)",,High,,,Done,,phase1,"Sprints 10–11 and change requests CR-01 to CR-05. Sprints: S10, S11, Oct 2026. (Doc key TX-7)"
+8,Epic,Player Profile & Engagement,Player Profile & Engagement,,High,,,Done,,phase1,"Avatar, skill level, XP, badges, MVP. Sprints: S12. (Doc key TX-8)"
+9,Epic,"Testing, Security & Deployment","Testing, Security & Deployment",,High,,,In Progress,,phase1,"Section 7.1 test strategy; known issues in Section 7.2. Sprints: S13, Backlog. (Doc key TX-9)"
+10,Epic,Documentation & Closure,Documentation & Closure,,High,,,In Progress,,phase1,PMDP documentation and closure report (Section 7.2). Sprints: Nov 2026. (Doc key TX-10)
+11,Task,UI Designing,,1,High,8,S1: Register (User),Done,2026-01-11,phase1,Doc key TX-11; sprint S1; planned finish 11-01-26.
+12,Task,Database Table Creation,,1,High,8,S1: Register (User),Done,2026-01-11,phase1,Doc key TX-12; sprint S1; planned finish 11-01-26.
+13,Task,Backend Function Coding,,1,High,7,S1: Register (User),Done,2026-01-11,phase1,Doc key TX-13; sprint S1; planned finish 11-01-26.
+14,Task,Email Notification Setup,,1,Medium,5,S1: Register (User),Done,2026-01-11,phase1,Doc key TX-14; sprint S1; planned finish 11-01-26.
+15,Task,Display on User Side,,1,High,7,S1: Register (User),Done,2026-01-11,phase1,Doc key TX-15; sprint S1; planned finish 11-01-26.
+16,Task,UI Designing,,1,High,7,S2: Login (User),Done,2026-01-25,phase1,Doc key TX-16; sprint S2; planned finish 25-01-26.
+17,Task,Database Table Integration,,1,High,9,S2: Login (User),Done,2026-01-25,phase1,Doc key TX-17; sprint S2; planned finish 25-01-26.
+18,Task,Function Coding,,1,High,7,S2: Login (User),Done,2026-01-25,phase1,Doc key TX-18; sprint S2; planned finish 25-01-26.
+19,Task,JWT Token Implementation,,1,High,9,S2: Login (User),Done,2026-01-25,phase1,Doc key TX-19; sprint S2; planned finish 25-01-26.
+20,Task,Display on User Side,,1,High,7,S2: Login (User),Done,2026-01-25,phase1,Doc key TX-20; sprint S2; planned finish 25-01-26.
+21,Task,UI Designing,,1,High,7,S3: Profile & Optimization,Done,2026-02-09,phase1,Doc key TX-21; sprint S3; planned finish 09-02-26.
+22,Task,Database Table Management,,1,High,9,S3: Profile & Optimization,Done,2026-02-09,phase1,Doc key TX-22; sprint S3; planned finish 09-02-26.
+23,Task,Login/Logout Implementation,,1,Medium,5,S3: Profile & Optimization,Done,2026-02-09,phase1,Doc key TX-23; sprint S3; planned finish 09-02-26.
+24,Task,Lazy Loading (Site-wide),,1,Medium,4,S3: Profile & Optimization,Done,2026-02-09,phase1,Doc key TX-24; sprint S3; planned finish 09-02-26.
+25,Task,Authentication Validation,,1,Medium,6,S3: Profile & Optimization,Done,2026-02-09,phase1,Doc key TX-25; sprint S3; planned finish 09-02-26.
+26,Task,UI Designing,,2,High,7,S4: User Dashboard,Done,2026-02-23,phase1,Doc key TX-26; sprint S4; planned finish 23-02-26.
+27,Task,View Home Page,,2,Medium,5,S4: User Dashboard,Done,2026-02-23,phase1,Doc key TX-27; sprint S4; planned finish 23-02-26.
+28,Task,View Turfs Page,,2,Medium,5,S4: User Dashboard,Done,2026-02-23,phase1,Doc key TX-28; sprint S4; planned finish 23-02-26.
+29,Task,View Booking Page,,2,Medium,4,S4: User Dashboard,Done,2026-02-23,phase1,Doc key TX-29; sprint S4; planned finish 23-02-26.
+30,Task,View Contact Page,,2,Medium,4,S4: User Dashboard,Done,2026-02-23,phase1,Doc key TX-30; sprint S4; planned finish 23-02-26.
+31,Task,UI Designing (Booking Page),,3,High,7,S5: Book Turf Slot,Done,2026-03-13,phase1,Doc key TX-31; sprint S5; planned finish 13-03-26.
+32,Task,Slot Availability Logic,,3,High,8,S5: Book Turf Slot,Done,2026-03-13,phase1,Doc key TX-32; sprint S5; planned finish 13-03-26.
+33,Task,Booking Database Table,,3,High,7,S5: Book Turf Slot,Done,2026-03-13,phase1,Doc key TX-33; sprint S5; planned finish 13-03-26.
+34,Task,Payment Gateway Integration (Razorpay),,3,High,9,S5: Book Turf Slot,Done,2026-03-13,phase1,Doc key TX-34; sprint S5; planned finish 13-03-26.
+35,Task,Booking Confirmation & Receipt,,3,Medium,5,S5: Book Turf Slot,Done,2026-03-13,phase1,Doc key TX-35; sprint S5; planned finish 13-03-26.
+36,Task,Owner Registration & Login,,4,High,7,S6: Turf Owner Module,Done,2026-03-31,phase1,Doc key TX-36; sprint S6; planned finish 31-03-26.
+37,Task,Add / Update Turf Details,,4,High,7,S6: Turf Owner Module,Done,2026-03-31,phase1,Doc key TX-37; sprint S6; planned finish 31-03-26.
+38,Task,Manage Time Slots,,4,High,8,S6: Turf Owner Module,Done,2026-03-31,phase1,Doc key TX-38; sprint S6; planned finish 31-03-26.
+39,Task,Update Turf Availability,,4,Medium,6,S6: Turf Owner Module,Done,2026-03-31,phase1,Doc key TX-39; sprint S6; planned finish 31-03-26.
+40,Task,Manage Bookings,,4,Medium,5,S6: Turf Owner Module,Done,2026-03-31,phase1,Doc key TX-40; sprint S6; planned finish 31-03-26.
+41,Task,Create Tournament Feature,,4,Low,2,S6: Turf Owner Module,Done,2026-03-31,phase1,Doc key TX-41; sprint S6; planned finish 31-03-26.
+42,Task,Admin Login,,5,High,7,S7: Admin Module,Done,2026-04-14,phase1,Doc key TX-42; sprint S7; planned finish 14-04-26.
+43,Task,Manage Users,,5,High,7,S7: Admin Module,Done,2026-04-14,phase1,Doc key TX-43; sprint S7; planned finish 14-04-26.
+44,Task,Manage Turf Owners,,5,High,8,S7: Admin Module,Done,2026-04-14,phase1,Doc key TX-44; sprint S7; planned finish 14-04-26.
+45,Task,Manage Turf Listings,,5,High,7,S7: Admin Module,Done,2026-04-14,phase1,Doc key TX-45; sprint S7; planned finish 14-04-26.
+46,Task,Monitor Bookings,,5,Medium,5,S7: Admin Module,Done,2026-04-14,phase1,Doc key TX-46; sprint S7; planned finish 14-04-26.
+47,Task,Maintenance System,,5,Low,1,S7: Admin Module,Done,2026-04-14,phase1,Doc key TX-47; sprint S7; planned finish 14-04-26.
+48,Task,UI Design of Form,,6,Medium,5,S8: Host Match,Done,2026-04-22,phase1,Doc key TX-48; sprint S8; planned finish 22-04-26.
+49,Task,Add Functionality,,6,Low,3,S8: Host Match,Done,2026-04-22,phase1,Doc key TX-49; sprint S8; planned finish 22-04-26.
+50,Task,Implement on User Side,,6,High,7,S8: Host Match,Done,2026-04-22,phase1,Doc key TX-50; sprint S8; planned finish 22-04-26.
+51,Task,QR Pass Generation,,3,High,8,S9: Digital Match Pass & PDF Ticket,Done,2026-05-06,phase1,Doc key TX-51; sprint S9; planned finish 06-05-26.
+52,Task,PDF Match Ticket Download,,3,High,6,S9: Digital Match Pass & PDF Ticket,Done,2026-05-06,phase1,Doc key TX-52; sprint S9; planned finish 06-05-26.
+53,Task,Partner QR Scanner,,3,Medium,8,S9: Digital Match Pass & PDF Ticket,Done,2026-05-06,phase1,Doc key TX-53; sprint S9; planned finish 06-05-26.
+54,Task,Check-in Verification Logic,,3,Medium,7,S9: Digital Match Pass & PDF Ticket,Done,2026-05-06,phase1,Doc key TX-54; sprint S9; planned finish 06-05-26.
+55,Task,Display on User & Partner Side,,3,Low,5,S9: Digital Match Pass & PDF Ticket,Done,2026-05-06,phase1,Doc key TX-55; sprint S9; planned finish 06-05-26.
+56,Task,UI Designing,,7,High,7,S10: Match Tools - Turf Draft Room,Done,2026-05-24,phase1,Doc key TX-56; sprint S10; planned finish 24-05-26.
+57,Task,3D Virtual Coin Toss,,7,Medium,5,S10: Match Tools - Turf Draft Room,Done,2026-05-24,phase1,Doc key TX-57; sprint S10; planned finish 24-05-26.
+58,Task,Turn-Based Draft Clock,,7,Low,6,S10: Match Tools - Turf Draft Room,Done,2026-05-24,phase1,Doc key TX-58; sprint S10; planned finish 24-05-26.
+59,Task,WhatsApp Squad Text Parser,,7,High,7,S10: Match Tools - Turf Draft Room,Done,2026-05-24,phase1,Doc key TX-59; sprint S10; planned finish 24-05-26.
+60,Task,AI Team Balance Calculator,,7,Medium,8,S10: Match Tools - Turf Draft Room,Done,2026-05-24,phase1,Doc key TX-60; sprint S10; planned finish 24-05-26.
+61,Task,Web Audio Sound Effects,,7,High,3,S10: Match Tools - Turf Draft Room,Done,2026-05-24,phase1,Doc key TX-61; sprint S10; planned finish 24-05-26.
+62,Task,UI Designing,,7,Medium,7,S11: Tactical Playbook & ScoreHub,Done,2026-06-12,phase1,Doc key TX-62; sprint S11; planned finish 12-06-26.
+63,Task,Drag-and-Drop Pitch Board,,7,Medium,8,S11: Tactical Playbook & ScoreHub,Done,2026-06-12,phase1,Doc key TX-63; sprint S11; planned finish 12-06-26.
+64,Task,Drawing Tools & Preset Formations,,7,Low,7,S11: Tactical Playbook & ScoreHub,Done,2026-06-12,phase1,Doc key TX-64; sprint S11; planned finish 12-06-26.
+65,Task,Lineup Card Export,,7,Medium,3,S11: Tactical Playbook & ScoreHub,Done,2026-06-12,phase1,Doc key TX-65; sprint S11; planned finish 12-06-26.
+66,Task,Multi-Sport Scoring Engine,,7,High,9,S11: Tactical Playbook & ScoreHub,Done,2026-06-12,phase1,Doc key TX-66; sprint S11; planned finish 12-06-26.
+67,Task,Career Stats & Match Poster,,7,Medium,6,S11: Tactical Playbook & ScoreHub,Done,2026-06-12,phase1,Doc key TX-67; sprint S11; planned finish 12-06-26.
+68,Task,UI Designing,,8,High,6,S12: Player Profile & XP,Done,2026-06-25,phase1,Doc key TX-68; sprint S12; planned finish 25-06-26.
+69,Task,Profile Database Fields,,8,High,7,S12: Player Profile & XP,Done,2026-06-25,phase1,Doc key TX-69; sprint S12; planned finish 25-06-26.
+70,Task,Avatar & Skill Level,,8,Medium,5,S12: Player Profile & XP,Done,2026-06-25,phase1,Doc key TX-70; sprint S12; planned finish 25-06-26.
+71,Task,XP & Level Logic,,8,Medium,7,S12: Player Profile & XP,Done,2026-06-25,phase1,Doc key TX-71; sprint S12; planned finish 25-06-26.
+72,Task,Achievement Badges & MVP,,8,Low,4,S12: Player Profile & XP,Done,2026-06-25,phase1,Doc key TX-72; sprint S12; planned finish 25-06-26.
+73,Task,Global Search (Debounced),,2,High,8,"S13: Search, Onboarding & Navigation",Done,2026-07-08,phase1,Doc key TX-73; sprint S13; planned finish 08-07-26.
+74,Task,Onboarding Flow,,2,Medium,6,"S13: Search, Onboarding & Navigation",Done,2026-07-08,phase1,Doc key TX-74; sprint S13; planned finish 08-07-26.
+75,Task,Arena Pro Navigation Menu,,2,Low,3,"S13: Search, Onboarding & Navigation",Done,2026-07-08,phase1,Doc key TX-75; sprint S13; planned finish 08-07-26.
+76,Task,Final Integration & Testing,,9,High,7,"S13: Search, Onboarding & Navigation",Done,2026-07-08,phase1,Doc key TX-76; sprint S13; planned finish 08-07-26.
+77,Task,"CR-01 Multi-sport ScoreHub (Cricket, Football, Badminton, Tennis, Universal)",,7,High,,,Done,2026-10-18,change-request,Doc key TX-77; sprint Post-plan; planned finish 18-10-26.
+78,Task,CR-02 Tactic Board formations and Undo/Redo (Memento),,7,High,,,Done,2026-10-16,change-request,Doc key TX-78; sprint Post-plan; planned finish 16-10-26.
+79,Task,"CR-03 Draft Room: coin toss, Snake/Alternate Draft, auto-balancing",,7,High,,,Done,2026-10-23,change-request,Doc key TX-79; sprint Post-plan; planned finish 23-10-26.
+80,Task,CR-04 Backend persistence for Draft Room sessions (DraftSession API),,7,Medium,,,Done,2026-10-23,change-request,Doc key TX-80; sprint Post-plan; planned finish 23-10-26.
+81,Task,"CR-05 Draft Room auto-balance, timer and squad transfer to ScoreHub/Playbook",,7,Medium,,,Done,2026-10-24,change-request,Doc key TX-81; sprint Post-plan; planned finish 24-10-26.
+82,Task,Run the remaining test cases TC06 and TC23 with Razorpay test keys; 21 of 23 cases were run and passed on 5 Dec 2026 (7.1),,9,High,,,In Progress,,backlog,Doc key TX-82; sprint Backlog; planned finish –.
+83,Task,"Rotate MongoDB, JWT, Razorpay and email credentials and purge the old .env from Git history (R3); the backend .env is no longer tracked and the hard-coded email fallback was removed on 5 Dec 2026",,9,High,,,In Progress,,backlog,Doc key TX-83; sprint Backlog; planned finish –.
+84,Task,Database-level protection against concurrent double booking (R1),,3,High,,,To Do,,backlog,Doc key TX-84; sprint Backlog; planned finish –.
+85,Task,"Backend automated tests with Jest for auth, booking and payment controllers",,9,High,,,To Do,,backlog,Doc key TX-85; sprint Backlog; planned finish –.
+86,Task,CI pipeline with GitHub Actions (build and test checks),,9,Medium,,,To Do,,backlog,Doc key TX-86; sprint Backlog; planned finish –.
+87,Task,API load testing with Apache JMeter or k6,,9,Medium,,,To Do,,backlog,Doc key TX-87; sprint Backlog; planned finish –.
+88,Task,Production deployment and validation on a public URL,,9,High,,,To Do,,backlog,Doc key TX-88; sprint Backlog; planned finish –.
+89,Task,Complete project documentation (PMDP report),,10,High,,,In Progress,,backlog,Doc key TX-89; sprint Backlog; planned finish –.
+90,Task,Final review with faculty guide and closure sign-off (7.2),,10,High,,,To Do,,backlog,Doc key TX-90; sprint Backlog; planned finish –.
+91,Epic,Security & Booking Integrity,Security & Booking Integrity,,High,,,Done,,phase2,"Server-side pricing, rate limits, admin approval, payment holds, secrets clean-up. Sprints: S14. (Doc key TX-91)"
+92,Epic,Interface Redesign & Themes,Interface Redesign & Themes,,High,,,Done,,phase2,"Redesigned pages, 3D features, light and dark themes, photo compression. Sprints: S15, S17. (Doc key TX-92)"
+93,Epic,"Account Recovery, Cancellations & Refunds","Account Recovery, Cancellations & Refunds",,High,,,Done,,phase2,"Password reset, refund quote, self-cancellation, partner and tournament cancellation refunds, check-in window. Sprints: S16. (Doc key TX-93)"
+94,Epic,Partner Operations & Reporting,Partner Operations & Reporting,,High,,,Done,,phase2,"Day schedule, walk-ins, blocked slots, gate scanner, dashboard, earnings report. Sprints: S17, S18. (Doc key TX-94)"
+95,Epic,Tournament Brackets,Tournament Brackets,,High,,,Done,,phase2,"Knockout draw, results, champion, live bracket for players. Sprints: S18. (Doc key TX-95)"
+96,Task,Server-side Pricing & Payment Checks,,91,High,7,S14: Security & Booking Integrity,Done,2026-10-28,phase2,Doc key TX-96; sprint S14; planned finish 28-10-26.
+97,Task,Auth Hardening & Rate Limits,,91,High,6,S14: Security & Booking Integrity,Done,2026-10-31,phase2,Doc key TX-97; sprint S14; planned finish 31-10-26.
+98,Task,Admin Approval Flow,,91,Medium,5,S14: Security & Booking Integrity,Done,2026-11-02,phase2,Doc key TX-98; sprint S14; planned finish 02-11-26.
+99,Task,15-Minute Payment Holds,,91,High,7,S14: Security & Booking Integrity,Done,2026-11-04,phase2,Doc key TX-99; sprint S14; planned finish 04-11-26.
+100,Task,Secrets Clean-up & Atomic XP Awards,,91,Medium,4,S14: Security & Booking Integrity,Done,2026-11-06,phase2,Doc key TX-100; sprint S14; planned finish 06-11-26.
+101,Task,Booking Page Redesign,,92,High,6,S15: Interface Redesign & 3D Features,Done,2026-11-08,phase2,Doc key TX-101; sprint S15; planned finish 08-11-26.
+102,Task,3D Home Hero & Venue Views,,92,Medium,8,S15: Interface Redesign & 3D Features,Done,2026-11-10,phase2,Doc key TX-102; sprint S15; planned finish 10-11-26.
+103,Task,Player Card & Flip Match Tickets,,92,Medium,5,S15: Interface Redesign & 3D Features,Done,2026-11-12,phase2,Doc key TX-103; sprint S15; planned finish 12-11-26.
+104,Task,Tournament & Community Redesign,,92,Medium,5,S15: Interface Redesign & 3D Features,Done,2026-11-14,phase2,Doc key TX-104; sprint S15; planned finish 14-11-26.
+105,Task,Split-screen Login & Page Transitions,,92,Low,6,S15: Interface Redesign & 3D Features,Done,2026-11-16,phase2,Doc key TX-105; sprint S15; planned finish 16-11-26.
+106,Task,Password Reset by Email,,93,High,6,"S16: Password Reset, Cancellations & Refunds",Done,2026-11-18,phase2,Doc key TX-106; sprint S16; planned finish 18-11-26.
+107,Task,Cancel Quote & Player Self-cancellation,,93,High,7,"S16: Password Reset, Cancellations & Refunds",Done,2026-11-20,phase2,Doc key TX-107; sprint S16; planned finish 20-11-26.
+108,Task,Partner & Tournament Cancellation Refunds,,93,High,8,"S16: Password Reset, Cancellations & Refunds",Done,2026-11-22,phase2,Doc key TX-108; sprint S16; planned finish 22-11-26.
+109,Task,Check-in Window & Real Earnings,,93,Medium,4,"S16: Password Reset, Cancellations & Refunds",Done,2026-11-23,phase2,Doc key TX-109; sprint S16; planned finish 23-11-26.
+110,Task,Day Schedule Grid,,94,High,8,S17: Partner Day Operations & Light Mode,Done,2026-11-25,phase2,Doc key TX-110; sprint S17; planned finish 25-11-26.
+111,Task,Walk-ins & Blocked Slots,,94,High,6,S17: Partner Day Operations & Light Mode,Done,2026-11-27,phase2,Doc key TX-111; sprint S17; planned finish 27-11-26.
+112,Task,Photo Compression Before Upload,,92,Low,3,S17: Partner Day Operations & Light Mode,Done,2026-11-28,phase2,Doc key TX-112; sprint S17; planned finish 28-11-26.
+113,Task,Light Mode & Theme Switch,,92,Medium,6,S17: Partner Day Operations & Light Mode,Done,2026-11-29,phase2,Doc key TX-113; sprint S17; planned finish 29-11-26.
+114,Task,Phone Partner Panel & Gate Scanner,,94,Medium,5,S18: Partner Reporting & Knockout Brackets,Done,2026-11-30,phase2,Doc key TX-114; sprint S18; planned finish 30-11-26.
+115,Task,Partner Dashboard & Earnings Report,,94,High,7,S18: Partner Reporting & Knockout Brackets,Done,2026-12-02,phase2,Doc key TX-115; sprint S18; planned finish 02-12-26.
+116,Task,Knockout Brackets,,95,High,9,S18: Partner Reporting & Knockout Brackets,Done,2026-12-04,phase2,Doc key TX-116; sprint S18; planned finish 04-12-26.
+117,Task,Revoke the Gmail app password that was hard-coded in utils/sendEmail.js (fallback removed on 5 Dec 2026) (R11),,9,High,,,In Progress,,backlog,Doc key TX-117; sprint Backlog; planned finish –.

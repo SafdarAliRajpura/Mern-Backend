@@ -1,0 +1,83 @@
+Issue Key,Summary,Story Points
+TX-11,"S1 · Register (User): UI Designing",8
+TX-12,"S1 · Register (User): Database Table Creation",8
+TX-13,"S1 · Register (User): Backend Function Coding",7
+TX-14,"S1 · Register (User): Email Notification Setup",5
+TX-15,"S1 · Register (User): Display on User Side",7
+TX-16,"S1 · Register (User): QA testing and sign-off",
+TX-17,"S2 · Login (User): UI Designing",7
+TX-18,"S2 · Login (User): Database Table Integration",9
+TX-19,"S2 · Login (User): Function Coding",7
+TX-20,"S2 · Login (User): JWT Token Implementation",9
+TX-21,"S2 · Login (User): Display on User Side",7
+TX-22,"S2 · Login (User): QA testing and sign-off",
+TX-23,"S3 · Profile & Optimization: UI Designing",7
+TX-24,"S3 · Profile & Optimization: Database Table Management",9
+TX-25,"S3 · Profile & Optimization: Login/Logout Implementation",5
+TX-26,"S3 · Profile & Optimization: Lazy Loading (Site-wide)",4
+TX-27,"S3 · Profile & Optimization: Authentication Validation",6
+TX-28,"S3 · Profile & Optimization: QA testing and sign-off",
+TX-29,"S4 · User Dashboard: UI Designing",7
+TX-30,"S4 · User Dashboard: View Home Page",5
+TX-31,"S4 · User Dashboard: View Turfs Page",5
+TX-32,"S4 · User Dashboard: View Booking Page",4
+TX-33,"S4 · User Dashboard: View Contact Page",4
+TX-34,"S4 · User Dashboard: QA testing and sign-off",
+TX-35,"S5 · Book Turf Slot: UI Designing (Booking Page)",7
+TX-36,"S5 · Book Turf Slot: Slot Availability Logic",8
+TX-37,"S5 · Book Turf Slot: Booking Database Table",7
+TX-38,"S5 · Book Turf Slot: Payment Gateway Integration (Razorpay)",9
+TX-39,"S5 · Book Turf Slot: Booking Confirmation & Receipt",5
+TX-40,"S5 · Book Turf Slot: QA testing and sign-off",
+TX-41,"S6 · Turf Owner Module: Owner Registration & Login",7
+TX-42,"S6 · Turf Owner Module: Add / Update Turf Details",7
+TX-43,"S6 · Turf Owner Module: Manage Time Slots",8
+TX-44,"S6 · Turf Owner Module: Update Turf Availability",6
+TX-45,"S6 · Turf Owner Module: Manage Bookings",5
+TX-46,"S6 · Turf Owner Module: Create Tournament Feature",2
+TX-47,"S6 · Turf Owner Module: QA testing and sign-off",
+TX-48,"S7 · Admin Module: Admin Login",7
+TX-49,"S7 · Admin Module: Manage Users",7
+TX-50,"S7 · Admin Module: Manage Turf Owners",8
+TX-51,"S7 · Admin Module: Manage Turf Listings",7
+TX-52,"S7 · Admin Module: Monitor Bookings",5
+TX-53,"S7 · Admin Module: Maintenance System",1
+TX-54,"S7 · Admin Module: QA testing and sign-off",
+TX-55,"S8 · Host Match: UI Design of Form",5
+TX-56,"S8 · Host Match: Add Functionality",3
+TX-57,"S8 · Host Match: Implement on User Side",7
+TX-58,"S8 · Host Match: QA testing and sign-off",
+TX-59,"S9 · Digital Match Pass & PDF Ticket: QR Pass Generation",8
+TX-60,"S9 · Digital Match Pass & PDF Ticket: PDF Match Ticket Download",6
+TX-61,"S9 · Digital Match Pass & PDF Ticket: Partner QR Scanner",8
+TX-62,"S9 · Digital Match Pass & PDF Ticket: Check-in Verification Logic",7
+TX-63,"S9 · Digital Match Pass & PDF Ticket: Display on User & Partner Side",5
+TX-64,"S9 · Digital Match Pass & PDF Ticket: QA testing and sign-off",
+TX-65,"S10 · Match Tools - Turf Draft Room: UI Designing",7
+TX-66,"S10 · Match Tools - Turf Draft Room: 3D Virtual Coin Toss",5
+TX-67,"S10 · Match Tools - Turf Draft Room: Turn-Based Draft Clock",6
+TX-68,"S10 · Match Tools - Turf Draft Room: WhatsApp Squad Text Parser",7
+TX-69,"S10 · Match Tools - Turf Draft Room: AI Team Balance Calculator",8
+TX-70,"S10 · Match Tools - Turf Draft Room: Web Audio Sound Effects",3
+TX-71,"S10 · Match Tools - Turf Draft Room: QA testing and sign-off",
+TX-72,"S11 · Tactical Playbook & ScoreHub: UI Designing",7
+TX-73,"S11 · Tactical Playbook & ScoreHub: Drag-and-Drop Pitch Board",8
+TX-74,"S11 · Tactical Playbook & ScoreHub: Drawing Tools & Preset Formations",7
+TX-75,"S11 · Tactical Playbook & ScoreHub: Lineup Card Export",3
+TX-76,"S11 · Tactical Playbook & ScoreHub: Multi-Sport Scoring Engine",9
+TX-77,"S11 · Tactical Playbook & ScoreHub: Career Stats & Match Poster",6
+TX-78,"S11 · Tactical Playbook & ScoreHub: QA testing and sign-off",
+TX-79,"S12 · Player Profile & XP: UI Designing",6
+TX-80,"S12 · Player Profile & XP: Profile Database Fields",7
+TX-81,"S12 · Player Profile & XP: Avatar & Skill Level",5
+TX-82,"S12 · Player Profile & XP: XP & Level Logic",7
+TX-83,"S12 · Player Profile & XP: Achievement Badges & MVP",4
+TX-84,"S12 · Player Profile & XP: QA testing and sign-off",
+TX-85,"S13 · Search, Onboarding & Navigation: Global Search (Debounced)",8
+TX-86,"S13 · Search, Onboarding & Navigation: Onboarding Flow",6
+TX-87,"S13 · Search, Onboarding & Navigation: Arena Pro Navigation Menu",3
+TX-88,"S13 · Search, Onboarding & Navigation: Final Integration & Testing",7
+TX-89,"S13 · Search, Onboarding & Navigation: QA testing and sign-off",
+TX-100,"UAT TC06: Online Turf Booking",
+TX-102,"UAT TC08: Payment Signature Check",
+TX-107,"Rotate MongoDB, JWT, Razorpay and email credentials and purge the old .env from Git history (R3); the backend .env is no longer tracked and the hard-coded email fallback was removed on 5 Dec 2026",

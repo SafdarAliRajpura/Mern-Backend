@@ -1,0 +1,19 @@
+Sprint name,Start date,End date,Sprint goal,Story points
+TurfX Sprint 1,2025-12-29,2026-01-11,Register (User),35
+TurfX Sprint 2,2026-01-12,2026-01-25,Login (User),39
+TurfX Sprint 3,2026-01-26,2026-02-09,Profile & Optimization,31
+TurfX Sprint 4,2026-02-10,2026-02-23,User Dashboard,25
+TurfX Sprint 5,2026-02-24,2026-03-13,Book Turf Slot,36
+TurfX Sprint 6,2026-03-14,2026-03-31,Turf Owner Module,35
+TurfX Sprint 7,2026-04-01,2026-04-14,Admin Module,35
+TurfX Sprint 8,2026-04-15,2026-04-22,Host Match,15
+TurfX Sprint 9,2026-04-23,2026-05-06,Digital Match Pass & PDF Ticket,34
+TurfX Sprint 10,2026-05-07,2026-05-24,Match Tools - Turf Draft Room,36
+TurfX Sprint 11,2026-05-25,2026-06-12,Tactical Playbook & ScoreHub,40
+TurfX Sprint 12,2026-06-13,2026-06-25,Player Profile & XP,29
+TurfX Sprint 13,2026-06-26,2026-07-08,"Search, Onboarding & Navigation",24
+TurfX Sprint 14,2026-10-26,2026-11-06,Security & Booking Integrity,29
+TurfX Sprint 15,2026-11-07,2026-11-16,Interface Redesign & 3D Features,30
+TurfX Sprint 16,2026-11-17,2026-11-23,"Password Reset, Cancellations & Refunds",25
+TurfX Sprint 17,2026-11-24,2026-11-29,Partner Day Operations & Light Mode,23
+TurfX Sprint 18,2026-11-30,2026-12-04,Partner Reporting & Knockout Brackets,21
