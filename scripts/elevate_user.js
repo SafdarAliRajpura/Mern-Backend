@@ -1,8 +1,8 @@
 const mongoose = require('mongoose');
 const dotenv = require('dotenv');
-const User = require('./models/User');
+const User = require('../models/User');
 
-dotenv.config();
+dotenv.config({ path: require('path').join(__dirname, '..', '.env') });
 
 const elevateUser = async (email) => {
   try {
@@ -25,7 +25,7 @@ const elevateUser = async (email) => {
 
 const email = process.argv[2];
 if (!email) {
-  console.log('Usage: node elevate_user.js <email>');
+  console.log('Usage: node scripts/elevate_user.js <email>');
   process.exit(1);
 }
 

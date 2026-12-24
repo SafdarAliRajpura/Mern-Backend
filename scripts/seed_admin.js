@@ -2,12 +2,12 @@ const mongoose = require('mongoose');
 const dotenv = require('dotenv');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const User = require('./models/User');
+const User = require('../models/User');
 
-dotenv.config();
+dotenv.config({ path: require('path').join(__dirname, '..', '.env') });
 
 // Usage:
-//   ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='a-long-unique-password' node seed_admin.js
+//   ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='a-long-unique-password' node scripts/seed_admin.js
 // If ADMIN_PASSWORD is omitted a strong random password is generated and printed once.
 // An existing account is promoted to admin but its password is only changed when ADMIN_PASSWORD is given.
 

@@ -1,10 +1,10 @@
 const mongoose = require('mongoose');
 const dotenv = require('dotenv');
-const Tournament = require('./models/Tournament');
-const Venue = require('./models/Venue');
-const User = require('./models/User');
+const Tournament = require('../models/Tournament');
+const Venue = require('../models/Venue');
+const User = require('../models/User');
 
-dotenv.config();
+dotenv.config({ path: require('path').join(__dirname, '..', '.env') });
 
 const seedTournaments = async () => {
   try {

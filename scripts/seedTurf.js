@@ -1,6 +1,6 @@
-require('dotenv').config();
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 const mongoose = require('mongoose');
-const Venue = require('./models/Venue');
+const Venue = require('../models/Venue');
 
 async function seedTopTurf() {
     try {
