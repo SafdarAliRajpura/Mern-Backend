@@ -172,7 +172,7 @@ npm run dev             # http://localhost:5000
 | `PENDING_HOLD_MINUTES` | | How long an unpaid checkout holds a slot (default `15`) |
 | `VENUE_UTC_OFFSET_MINUTES` | | Venue timezone as minutes from UTC (default `330`, India). Used for slot start times, check-in and the 24-hour cancellation rule |
 | `CHECKIN_OPENS_MINUTES` | | How long before a slot players can check in (default `60`) |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | | Used only by `seed_admin.js` |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | | Used only by `scripts/seed_admin.js` |
 
 > [!IMPORTANT]
 > Never commit `.env`. It's ignored by git; share configuration through `.env.example` only.
@@ -180,7 +180,7 @@ npm run dev             # http://localhost:5000
 ### Create an admin account
 
 ```bash
-ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='a-long-unique-password' node seed_admin.js
+ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='a-long-unique-password' node scripts/seed_admin.js
 ```
 
 If you leave `ADMIN_PASSWORD` empty, a strong random password is generated and printed once.
@@ -191,8 +191,9 @@ If you leave `ADMIN_PASSWORD` empty, a strong random password is generated and p
 |---|---|
 | `npm run dev` | Start with Nodemon (auto-restart on changes) |
 | `npm start` | Start in production mode |
-| `node seed_admin.js` | Create or reset the admin account |
-| `node repair_tournament_counts.js` | Recalculate tournament team counts from confirmed registrations |
+| `node scripts/seed_admin.js` | Create or reset the admin account |
+| `node scripts/repair_tournament_counts.js` | Recalculate tournament team counts from confirmed registrations |
+| `npm run seed:turfs` / `npm run seed:tournaments` | Add sample turfs or tournaments to a local database |
 
 ## 📚 API reference
 
@@ -346,10 +347,15 @@ Mern-Backend/
 ├── services/           # Background jobs (hold expiry)
 ├── utils/              # Booking rules, brackets, refunds, tiers, media helpers, validation, email
 ├── uploads/            # Static assets (default venue image)
-└── seed_admin.js       # Admin account bootstrap
+├── scripts/            # Admin bootstrap, seeding, repair and backup scripts
+└── docs/               # Project docs, demo accounts and restore guide
 ```
 
 ## ☁️ Deployment
+
+**One-click on Render:** `render.yaml` describes the service. In Render choose **New → Blueprint**, pick this repository and fill in the secrets it asks for (`JWT_SECRET` is generated for you). Images are stored in MongoDB, so nothing is lost when the free instance restarts.
+
+**Anywhere else:**
 
 1. Provision MongoDB (for example, MongoDB Atlas) and copy its connection string.
 2. Set every required [environment variable](#environment-variables) on your host (Render, Railway, a VPS, ...).

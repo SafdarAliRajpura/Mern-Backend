@@ -1,0 +1,38 @@
+# Render Blueprint for the TurfX API. In Render: New > Blueprint, pick this repository,
+# then fill in the values marked sync: false when Render asks for them.
+services:
+  - type: web
+    name: turfx-api
+    runtime: node
+    plan: free
+    # Closest to India. A region cannot be changed after the service is created.
+    region: singapore
+    branch: main
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # MongoDB Atlas connection string
+      - key: MONGODB_URI
+        sync: false
+      # Render generates a long random secret
+      - key: JWT_SECRET
+        generateValue: true
+      - key: EMAIL_SERVICE
+        value: gmail
+      - key: EMAIL_USER
+        sync: false
+      - key: EMAIL_PASS
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      # The deployed web client, e.g. https://turfx.vercel.app
+      - key: FRONTEND_URL
+        sync: false
+      - key: COMMISSION_RATE
+        value: "20"

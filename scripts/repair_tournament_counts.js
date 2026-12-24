@@ -1,10 +1,11 @@
 const mongoose = require('mongoose');
-const Tournament = require('./models/Tournament');
-const TournamentRegistration = require('./models/TournamentRegistration');
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+const Tournament = require('../models/Tournament');
+const TournamentRegistration = require('../models/TournamentRegistration');
 
 const repairDB = async () => {
     try {
-        await mongoose.connect('mongodb://127.0.0.1:27017/football_turf');
+        await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/football_turf');
         console.log('Connected to DB');
         
         const tournaments = await Tournament.find({});

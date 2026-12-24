@@ -14,7 +14,7 @@
      `cd C:\MERN\Mern-Backend; node scripts\db_import.js C:\path\to\turfx_db_export.json`
      (this replaces the database contents and brings back every account, turf, booking, tournament and review).
    - Without it the database starts empty. Create an admin:
-     `$env:ADMIN_EMAIL="admin@example.com"; $env:ADMIN_PASSWORD="a-password-of-12-or-more-chars"; node seed_admin.js`
+     `$env:ADMIN_EMAIL="admin@example.com"; $env:ADMIN_PASSWORD="a-password-of-12-or-more-chars"; node scripts\seed_admin.js`
      For demo data (1 partner, 3 turfs, 12 players, ~75 bookings): `node scripts\seed_review_demo.js`.
      It writes the logins with a new random password to `C:\MERN\DEMO_ACCOUNTS.md`.
    - To make a new backup of the database: `node scripts\db_export.js` (writes `C:\MERN\turfx_db_export.json`; keep it private).
